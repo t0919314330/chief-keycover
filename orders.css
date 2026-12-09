@@ -1,0 +1,13 @@
+.sold-out-tag{position:absolute;left:8px;top:8px;background:#7a1f1f;color:#fff;font-size:12px;padding:3px 8px;border-radius:999px;z-index:2}
+.card-photo{position:relative}
+.stock-note{margin:6px 0 0;font-size:13px;color:#8a5a00}
+.stock-note.is-out{color:#a11d1d;font-weight:700}
+#add:disabled,#add-bar:disabled{opacity:.45;cursor:not-allowed}
+#order-dialog{max-width:520px;width:calc(100% - 32px);border:0;border-radius:14px;padding:0}
+#order-dialog::backdrop{background:rgba(0,0,0,.5)}
+.order-form{display:grid;gap:12px;margin:12px 0}
+.order-form label{display:grid;gap:4px}
+.order-form input{padding:10px;font-size:16px}
+.order-id{font-size:18px}
+.order-steps{padding-left:20px;line-height:1.7}
+.hp-wrap{position:absolute;left:-9999px;height:0;overflow:hidden}
