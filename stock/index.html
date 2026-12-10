@@ -152,7 +152,7 @@ async function load(fromLogin){
     if(fromLogin||d.error==='pin'||d.error==='locked'){pin='';try{sessionStorage.removeItem('mpin')}catch(e){}showLogin(m)}else toast(m);
     return false;
   }
-  S.items=d.items;S.moves=d.moves;S.rate=d.rate||5;
+  S.items=d.items||[];S.moves=d.movements||[];S.rate=d.rate||5;
   $('#login').hidden=true;$('#app').hidden=false;render();return true;
 }
 
