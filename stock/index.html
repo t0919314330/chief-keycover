@@ -80,6 +80,7 @@ pre.nt{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border-r
   <h1>首席材料庫存</h1>
   <form id="lform">
     <label class="fld">密碼<input id="pin" type="password" autocomplete="current-password" required></label>
+    <label style="display:flex;gap:8px;align-items:center;margin:10px 0 2px;font-size:.9rem"><input type="checkbox" id="rem" style="width:auto"> 記住這台裝置 30 天（僅限自己的手機或電腦）</label>
     <button class="btn pri" style="width:100%;margin-top:6px">登入</button>
     <p class="err" id="lerr" role="alert"></p>
   </form>
@@ -88,7 +89,8 @@ pre.nt{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border-r
 <main id="app" hidden>
   <header>
     <h1>首席材料庫存</h1>
-    <button class="btn pri" id="bNew">＋ 新增品項</button>
+    <button class="btn pri" id="bCnt">盤點模式</button>
+    <button class="btn" id="bNew">＋ 新增品項</button>
     <button class="btn" id="bCsv">匯出 CSV</button>
     <button class="btn" id="bJson">備份 JSON</button>
     <button class="btn" id="bOut">登出</button>
@@ -119,7 +121,13 @@ pre.nt{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border-r
 const API='https://script.google.com/macros/s/AKfycbxnyawaECVaP9VwJU5dVSiL8kfd-cwMZUq93eW4MXTMTI7F63aWKGmZ-b-6TEwkgDrzBQ/exec';
 const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let pin='';try{pin=sessionStorage.getItem('mpin')||''}catch(e){}
+let pin='';
+const REM_DAYS=30;
+function savePin(remember){try{sessionStorage.setItem('mpin',pin)}catch(e){}
+  try{if(remember)localStorage.setItem('mpinr',JSON.stringify({p:pin,x:Date.now()+REM_DAYS*864e5}))}catch(e){}}
+function clearPin(){pin='';try{sessionStorage.removeItem('mpin')}catch(e){}try{localStorage.removeItem('mpinr')}catch(e){}}
+try{pin=sessionStorage.getItem('mpin')||''}catch(e){}
+if(!pin)try{const r=JSON.parse(localStorage.getItem('mpinr')||'null');if(r&&r.p&&r.x>Date.now())pin=r.p;else if(r)localStorage.removeItem('mpinr')}catch(e){}
 const S={items:[],moves:[],rate:5,tab:'all',brand:'全部',q:'',sort:'name'};
 const KIND={opening:'期初',in:'進貨',out:'使用',count:'盤點',history:'歷史'};
 const STALE_DAYS=60;
@@ -142,14 +150,14 @@ function showLogin(msg){$('#app').hidden=true;$('#login').hidden=false;$('#lerr'
 $('#lform').addEventListener('submit',async e=>{
   e.preventDefault();pin=$('#pin').value;const b=e.target.querySelector('button');b.disabled=true;$('#lerr').textContent='登入中…';
   const ok=await load(true);b.disabled=false;
-  if(ok){try{sessionStorage.setItem('mpin',pin)}catch(e){}}
+  if(ok)savePin($('#rem').checked);
 });
-$('#bOut').onclick=()=>{pin='';try{sessionStorage.removeItem('mpin')}catch(e){}S.items=[];S.moves=[];showLogin('')};
+$('#bOut').onclick=()=>{clearPin();S.items=[];S.moves=[];showLogin('')};
 async function load(fromLogin){
   let d;try{d=await api({mat:'list'})}catch(e){const m='連線失敗，請稍後再試';fromLogin?$('#lerr').textContent=m:toast(m);return false}
   if(!d.ok){
     const m=d.error==='locked'?'嘗試次數過多，請 10 分鐘後再試':d.error==='pin'?'密碼不正確':'讀取失敗';
-    if(fromLogin||d.error==='pin'||d.error==='locked'){pin='';try{sessionStorage.removeItem('mpin')}catch(e){}showLogin(m)}else toast(m);
+    if(fromLogin||d.error==='pin'||d.error==='locked'){clearPin();showLogin(m)}else toast(m);
     return false;
   }
   S.items=d.items||[];S.moves=d.movements||[];S.rate=d.rate||5;
@@ -276,6 +284,37 @@ function openEdit(i){
   };
 }
 $('#bNew').onclick=()=>openEdit(null);
+
+/* ---------- 盤點模式 ---------- */
+function startCount(){
+  const q=S.items.filter(needCount).sort((a,b)=>(a.loc||'').localeCompare(b.loc||'','zh-Hant')||a.name.localeCompare(b.name,'zh-Hant')).map(i=>i.id);
+  if(!q.length){toast('目前沒有待盤點的品項');return}
+  let n=0,done=0;
+  const step=()=>{
+    while(n<q.length&&!S.items.find(x=>x.id===q[n]))n++;
+    if(n>=q.length){dlg.close();toast(`盤點結束，本次完成 ${done} 項`);load(false);return}
+    const i=S.items.find(x=>x.id===q[n]);
+    openDlg(`<div class="dh"><h2>盤點 ${n+1} / ${q.length}</h2><button class="btn sm" data-close>結束</button></div><div class="db"><form id="cf">
+    <p style="margin:0 0 4px;font-size:1.05rem"><b>${esc(i.name)}</b></p>
+    <p style="margin:0 0 8px;color:var(--mute);font-size:.85rem">${esc(i.brand)}${i.part?' · 料號 '+esc(i.part):''}${i.loc?' · 位置 '+esc(i.loc):''}${i.freq?' · '+esc(i.freq):''}</p>
+    <p style="margin:0 0 8px;color:var(--mute);font-size:.85rem">系統目前：${i.stock==null?'尚未盤點':esc(i.stock)+' '+esc(i.unit)}</p>
+    <label class="fld">實際點到的數量（${esc(i.unit)}）<input name="qty" type="number" inputmode="decimal" step="any" min="0" required autofocus></label>
+    <p class="err" id="cerr" role="alert"></p>
+    <div class="acts"><button class="btn pri" id="csub">確認，下一項</button><button class="btn" type="button" id="cskip">略過</button>${i.stock!=null?'<button class="btn" type="button" id="csame">數量沒變</button>':''}</div></form></div>`);
+    dlg.onclose=()=>{dlg.onclose=null;if(done)load(false)};
+    const save=async qty=>{
+      const b=$('#csub');b.disabled=true;$('#cerr').textContent='';
+      let d;try{d=await api({mat:'move',itemId:i.id,kind:'count',qty,note:'盤點模式'})}catch(x){d={ok:false,error:'連線失敗'}}
+      if(!d.ok){$('#cerr').textContent=d.error==='pin'?'登入已失效，請重新登入':d.error;b.disabled=false;return}
+      i.stock=Number(qty);i.counted=new Date().toISOString();done++;n++;step();
+    };
+    $('#cf').onsubmit=e=>{e.preventDefault();save(new FormData(e.target).get('qty'))};
+    $('#cskip').onclick=()=>{n++;step()};
+    const sm=$('#csame');if(sm)sm.onclick=()=>save(i.stock);
+  };
+  step();
+}
+$('#bCnt').onclick=startCount;
 
 /* ---------- 匯出 ---------- */
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
