@@ -70,6 +70,19 @@ pre.nt{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border-r
 .login h1{margin-bottom:12px}
 #toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:9px 16px;border-radius:999px;font-size:.875rem;opacity:0;pointer-events:none;transition:opacity .2s;z-index:50;max-width:90vw}
 #toast.on{opacity:1}
+.opts{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 10px}
+.opt{border:1px solid var(--line);background:var(--chip);border-radius:10px;padding:10px 14px;font-size:.95rem;min-height:44px}
+.opt[aria-pressed=true]{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+.sec{font-size:.8125rem;color:var(--mute);margin:12px 0 2px}
+.mrow{display:grid;grid-template-columns:1fr 84px auto;gap:6px;align-items:center;margin:6px 0;font-size:.875rem}
+.pick{border:1px solid var(--line);border-radius:8px;margin-top:4px;max-height:200px;overflow:auto}
+.pick button{display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;background:var(--card);border:0;border-bottom:1px solid var(--line);padding:9px 11px;font-size:.875rem}
+.pick button:disabled{opacity:.45}
+.sum{background:var(--bg);border-radius:8px;padding:8px 10px;margin:10px 0;font-size:.875rem;font-variant-numeric:tabular-nums}
+.job{display:grid;gap:3px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;text-align:left;width:100%;font-size:.875rem}
+.job.void{opacity:.5;text-decoration:line-through}
+.job .t{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.job .pr{display:flex;justify-content:space-between;gap:8px;font-variant-numeric:tabular-nums}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -89,7 +102,8 @@ pre.nt{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border-r
 <main id="app" hidden>
   <header>
     <h1>首席材料庫存</h1>
-    <button class="btn pri" id="bCnt">盤點模式</button>
+    <button class="btn pri" id="bJob">＋ 記一筆工作</button>
+    <button class="btn" id="bCnt">盤點模式</button>
     <button class="btn" id="bNew">＋ 新增品項</button>
     <button class="btn" id="bCsv">匯出 CSV</button>
     <button class="btn" id="bJson">備份 JSON</button>
@@ -128,7 +142,10 @@ function savePin(remember){try{sessionStorage.setItem('mpin',pin)}catch(e){}
 function clearPin(){pin='';try{sessionStorage.removeItem('mpin')}catch(e){}try{localStorage.removeItem('mpinr')}catch(e){}}
 try{pin=sessionStorage.getItem('mpin')||''}catch(e){}
 if(!pin)try{const r=JSON.parse(localStorage.getItem('mpinr')||'null');if(r&&r.p&&r.x>Date.now())pin=r.p;else if(r)localStorage.removeItem('mpinr')}catch(e){}
-const S={items:[],moves:[],rate:5,tab:'all',brand:'全部',q:'',sort:'name'};
+const S={items:[],moves:[],jobs:[],rate:5,tab:'all',brand:'全部',q:'',sort:'name',jmonth:new Date().toISOString().slice(0,7),jtype:'全部'};
+const JTYPES=['複製鑰匙','鑰匙全丟','方向盤鎖維修','鎖頭維修','防盜電腦維修','引擎電腦維修'];
+const CTYPES=['車行','保養廠','當舖','一般客','介紹'];
+const PAYS=['現金','轉帳','未收款'];
 const KIND={opening:'期初',in:'進貨',out:'使用',count:'盤點',history:'歷史'};
 const STALE_DAYS=60;
 
@@ -152,7 +169,7 @@ $('#lform').addEventListener('submit',async e=>{
   const ok=await load(true);b.disabled=false;
   if(ok)savePin($('#rem').checked);
 });
-$('#bOut').onclick=()=>{clearPin();S.items=[];S.moves=[];showLogin('')};
+$('#bOut').onclick=()=>{clearPin();S.items=[];S.moves=[];S.jobs=[];showLogin('')};
 async function load(fromLogin){
   let d;try{d=await api({mat:'list'})}catch(e){const m='連線失敗，請稍後再試';fromLogin?$('#lerr').textContent=m:toast(m);return false}
   if(!d.ok){
@@ -160,7 +177,7 @@ async function load(fromLogin){
     if(fromLogin||d.error==='pin'||d.error==='locked'){clearPin();showLogin(m)}else toast(m);
     return false;
   }
-  S.items=d.items||[];S.moves=d.movements||[];S.rate=d.rate||5;
+  S.items=d.items||[];S.moves=d.movements||[];S.jobs=d.jobs||[];S.rate=d.rate||5;
   $('#login').hidden=true;$('#app').hidden=false;render();return true;
 }
 
@@ -185,11 +202,12 @@ function render(){
   const low=it.filter(isLow).length,nc=it.filter(needCount).length,noCost=it.filter(i=>i.stock>0&&i.cost==null).length;
   $('#stats').innerHTML=[[it.length,'品項數'],[total.toLocaleString('en-US'),'庫存總數'],[nt(value),'庫存價值'+(noCost?`（另 ${noCost} 項無成本）`:'')],[low,'低庫存'],[nc,'待盤點']]
     .map(([a,b])=>`<div class="stat"><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join('');
-  $('#tabs').innerHTML=[['all','全部',it.length],['low','低庫存',low],['count','待盤點',nc],['mov','進出紀錄',S.moves.length]]
+  $('#tabs').innerHTML=[['all','全部',it.length],['low','低庫存',low],['count','待盤點',nc],['jobs','工作',S.jobs.filter(j=>j.status!=='作廢').length],['mov','進出紀錄',S.moves.length]]
     .map(([k,l,n])=>`<button class="tab" role="tab" data-tab="${k}" aria-selected="${S.tab===k}">${l}<i>${n}</i></button>`).join('');
   const bc={};it.forEach(i=>{const b=i.brand||'其他';bc[b]=(bc[b]||0)+1});
   $('#brands').innerHTML=['全部',...Object.keys(bc).sort((a,b)=>bc[b]-bc[a])].map(b=>`<button class="chip" data-brand="${esc(b)}" aria-pressed="${S.brand===b}">${esc(b)}${b==='全部'?'':' '+bc[b]}</button>`).join('');
   if(S.tab==='mov'){renderMoves();return}
+  if(S.tab==='jobs'){renderJobs();return}
   $('#movs').hidden=true;$('#grid').hidden=false;
   const list=sorted(it.filter(matches));
   $('#count').textContent=`顯示 ${list.length} 項`;
@@ -218,6 +236,8 @@ function renderMoves(){
 document.addEventListener('click',e=>{
   const t=e.target.closest('[data-tab]');if(t){S.tab=t.dataset.tab;render();return}
   const b=e.target.closest('[data-brand]');if(b){S.brand=b.dataset.brand;render();return}
+  const jt=e.target.closest('[data-jtype]');if(jt){S.jtype=jt.dataset.jtype;render();return}
+  const jb=e.target.closest('[data-job]');if(jb){openJob(jb.dataset.job);return}
   const c=e.target.closest('.card');if(c){openDetail(c.dataset.id)}
 });
 $('#q').addEventListener('input',e=>{S.q=e.target.value;render()});
@@ -315,6 +335,113 @@ function startCount(){
   step();
 }
 $('#bCnt').onclick=startCount;
+
+/* ---------- 工作紀錄 ---------- */
+const jn=n=>'NT$ '+Math.round(n||0).toLocaleString('en-US');
+function renderJobs(){
+  $('#grid').hidden=true;$('#movs').hidden=false;
+  const months=[...new Set(S.jobs.map(j=>j.date.slice(0,7)).concat([new Date().toISOString().slice(0,7)]))].sort().reverse();
+  const q=S.q.trim().toLowerCase();
+  let inMonth=S.jobs.filter(j=>S.jmonth==='all'||j.date.slice(0,7)===S.jmonth);
+  const okJobs=inMonth.filter(j=>j.status!=='作廢');
+  const tc={};okJobs.forEach(j=>j.types.forEach(t=>tc[t]=(tc[t]||0)+1));
+  const rev=okJobs.reduce((a,j)=>a+j.price,0),cost=okJobs.reduce((a,j)=>a+j.matCost,0),unpaid=okJobs.filter(j=>j.pay==='未收款').reduce((a,j)=>a+j.price,0);
+  $('#stats').innerHTML=[[okJobs.length,'件數'],[jn(rev),'營收'],[jn(cost),'材料成本'],[jn(rev-cost),'利潤'],[jn(unpaid),'未收款']].map(([a,b])=>`<div class="stat"><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join('');
+  $('#brands').innerHTML=['全部',...Object.keys(tc).sort((a,b)=>tc[b]-tc[a])].map(t=>`<button class="chip" data-jtype="${esc(t)}" aria-pressed="${S.jtype===t}">${esc(t)}${t==='全部'?'':' '+tc[t]}</button>`).join('');
+  const list=inMonth.filter(j=>(S.jtype==='全部'||j.types.includes(S.jtype))&&(!q||[j.model,j.year,j.ctype,j.ref,j.note,j.types.join(' ')].join(' ').toLowerCase().includes(q)));
+  $('#count').innerHTML=`<select id="jm" aria-label="月份" style="width:auto;padding:4px 8px"><option value="all"${S.jmonth==='all'?' selected':''}>全部月份</option>${months.map(m=>`<option value="${m}"${S.jmonth===m?' selected':''}>${m}</option>`).join('')}</select> 　顯示 ${list.length} 筆`;
+  $('#jm').onchange=e=>{S.jmonth=e.target.value;render()};
+  $('#empty').hidden=list.length>0;
+  $('#movs').innerHTML=list.map(j=>`<button class="job${j.status==='作廢'?' void':''}" data-job="${esc(j.id)}">
+    <span class="t">${j.types.map(t=>`<span class="tag ok">${esc(t)}</span>`).join('')}${j.pay==='未收款'&&j.status!=='作廢'?'<span class="tag low">未收款</span>':''}${j.status==='作廢'?'<span class="tag">已作廢</span>':''}</span>
+    <span><b>${esc([j.model,j.year].filter(Boolean).join(' ')||'（未填車型）')}</b> · ${esc(j.date)}${j.ctype?' · '+esc(j.ctype)+(j.ref?'（'+esc(j.ref)+'）':''):''}</span>
+    <span class="pr"><span>${esc(jn(j.price))}｜${esc(j.pay)}</span><span style="color:var(--mute)">材料 ${esc(jn(j.matCost))} · 利潤 <b style="color:var(--fg)">${esc(jn(j.profit))}</b></span></span>
+    ${j.mats.length?`<span class="d" style="color:var(--mute);font-size:.78rem">${esc(j.mats.map(m=>m.name+'×'+m.qty).join('、'))}</span>`:''}
+    ${j.note?`<span style="color:var(--mute);font-size:.78rem">${esc(j.note)}</span>`:''}</button>`).join('');
+}
+function openJob(id){
+  const j=S.jobs.find(x=>x.id===id);if(!j)return;
+  const voided=j.status==='作廢';
+  openDlg(`<div class="dh"><h2>${esc(j.types.join('、'))}</h2><button class="btn sm" data-close>關閉</button></div><div class="db">
+  <dl class="kv"><dt>日期</dt><dd>${esc(j.date)}</dd><dt>車型</dt><dd>${esc([j.model,j.year].filter(Boolean).join(' '))||'—'}</dd>
+  <dt>客人</dt><dd>${esc(j.ctype)||'—'}${j.ref?'（'+esc(j.ref)+'）':''}</dd><dt>收費</dt><dd>${esc(jn(j.price))}（${esc(j.pay)}）</dd>
+  <dt>材料成本</dt><dd>${esc(jn(j.matCost))}</dd><dt>利潤</dt><dd><b>${esc(jn(j.profit))}</b></dd><dt>狀態</dt><dd>${voided?'已作廢（庫存已加回）':'正常'}</dd></dl>
+  ${j.mats.length?`<h3 style="font-size:.9rem;margin:10px 0 4px">用到的材料</h3>`+j.mats.map(m=>`<div class="fit">${esc(m.name)} × ${esc(m.qty)} ${esc(m.unit||'')}${m.cost!=null?'（成本 '+esc(jn(m.cost))+'）':'（無成本資料）'}</div>`).join(''):''}
+  ${j.note?`<pre class="nt">${esc(j.note)}</pre>`:''}
+  <p class="err" id="jerr" role="alert"></p>
+  ${voided?'':`<div class="acts">${j.pay==='未收款'?'<button class="btn pri" data-pay="現金">已收現金</button><button class="btn pri" data-pay="轉帳">已收轉帳</button>':''}<button class="btn" id="jvoid">作廢這筆</button></div>`}</div>`);
+  const call=async(body,msg)=>{let d;try{d=await api(body)}catch(x){d={ok:false,error:'連線失敗'}}
+    if(!d.ok){$('#jerr').textContent=d.error==='pin'?'登入已失效，請重新登入':d.error;return}
+    dlg.close();toast(msg);await load(false)};
+  dlg.querySelectorAll('[data-pay]').forEach(b=>b.onclick=()=>call({mat:'jobPay',id:j.id,pay:b.dataset.pay},'已更新付款'));
+  const v=$('#jvoid');if(v)v.onclick=()=>{if(v.dataset.sure)call({mat:'jobVoid',id:j.id},'已作廢，材料已加回庫存');else{v.dataset.sure=1;v.textContent='確定作廢？再按一次（材料會加回庫存）'}};
+}
+function newJob(){
+  const st={types:new Set(),ctype:'',pay:'現金',mats:[]};
+  const allT=[...JTYPES,...new Set(S.jobs.flatMap(j=>j.types).filter(t=>!JTYPES.includes(t)))];
+  const allC=[...CTYPES,...new Set(S.jobs.map(j=>j.ctype).filter(c=>c&&!CTYPES.includes(c)))];
+  const models=[...new Set(S.jobs.map(j=>j.model).filter(Boolean))];
+  const today=new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
+  openDlg(`<div class="dh"><h2>記一筆工作</h2><button class="btn sm" data-close>取消</button></div><div class="db"><form id="jf">
+  <div class="sec">工作類型（可多選）</div><div class="opts" id="jT"></div>
+  <div class="row"><input type="text" id="jTnew" placeholder="其他類型…" maxlength="20"><button class="btn" type="button" id="jTadd">加入</button></div>
+  <div class="two"><label class="fld">車型<input name="model" type="text" list="jmodels" placeholder="例：Toyota Camry" maxlength="40" autocomplete="off"></label>
+  <label class="fld">年份<input name="year" type="text" inputmode="numeric" placeholder="例：2018" maxlength="12"></label></div>
+  <datalist id="jmodels">${models.map(m=>`<option value="${esc(m)}">`).join('')}</datalist>
+  <div class="sec">客人類型</div><div class="opts" id="jC"></div>
+  <label class="fld" id="jRefw" hidden>介紹人（誰介紹的）<input name="ref" type="text" maxlength="30"></label>
+  <div class="two"><label class="fld">收費（NT$）<input name="price" type="number" inputmode="numeric" min="0" step="any" required></label>
+  <label class="fld">日期<input name="date" type="date" value="${today}"></label></div>
+  <div class="sec">付款方式</div><div class="opts" id="jP"></div>
+  <div class="sec">用到的材料（沒有就不用填）</div><div id="jM"></div>
+  <input type="search" id="jq" placeholder="搜尋材料名稱、料號…" autocomplete="off"><div class="pick" id="jpick" hidden></div>
+  <div class="sum" id="jsum"></div>
+  <label class="fld">備註<input name="note" type="text" maxlength="200"></label>
+  <p class="err" id="jerr" role="alert"></p>
+  <div class="acts"><button class="btn pri" id="jsub" style="flex:1;min-height:46px">儲存這筆工作</button></div></form></div>`);
+  const draw=()=>{
+    $('#jT').innerHTML=allT.map(t=>`<button type="button" class="opt" data-t="${esc(t)}" aria-pressed="${st.types.has(t)}">${esc(t)}</button>`).join('');
+    $('#jC').innerHTML=allC.map(t=>`<button type="button" class="opt" data-c="${esc(t)}" aria-pressed="${st.ctype===t}">${esc(t)}</button>`).join('');
+    $('#jP').innerHTML=PAYS.map(t=>`<button type="button" class="opt" data-p="${esc(t)}" aria-pressed="${st.pay===t}">${esc(t)}</button>`).join('');
+    $('#jRefw').hidden=st.ctype!=='介紹';
+    $('#jM').innerHTML=st.mats.map((m,k)=>`<div class="mrow"><span>${esc(m.name)}<br><small style="color:var(--mute)">庫存 ${esc(m.stock)} ${esc(m.unit)}</small></span><input type="number" inputmode="decimal" min="0" step="any" value="${esc(m.qty)}" data-q="${k}"><button type="button" class="btn sm" data-rm="${k}">移除</button></div>`).join('');
+    sum();
+  };
+  const sum=()=>{
+    const price=Number($('#jf').price.value)||0;let cost=0,unk=0;
+    st.mats.forEach(m=>{if(m.cost==null)unk++;cost+=(Number(m.qty)||0)*(m.cost||0)});
+    $('#jsum').innerHTML=`材料成本約 ${esc(jn(cost))}${unk?`（有 ${unk} 項沒成本資料）`:''}｜預估利潤 <b>${esc(jn(price-cost))}</b>`;
+  };
+  $('#jf').addEventListener('click',e=>{
+    const t=e.target.closest('[data-t]');if(t){const v=t.dataset.t;st.types.has(v)?st.types.delete(v):st.types.add(v);draw();return}
+    const c=e.target.closest('[data-c]');if(c){st.ctype=st.ctype===c.dataset.c?'':c.dataset.c;draw();return}
+    const p=e.target.closest('[data-p]');if(p){st.pay=p.dataset.p;draw();return}
+    const r=e.target.closest('[data-rm]');if(r){st.mats.splice(Number(r.dataset.rm),1);draw();return}
+    const a=e.target.closest('[data-add]');if(a){const i=S.items.find(x=>x.id===a.dataset.add);if(i&&!st.mats.some(m=>m.itemId===i.id))st.mats.push({itemId:i.id,name:i.name,unit:i.unit,stock:i.stock,cost:i.cost,qty:1});$('#jq').value='';$('#jpick').hidden=true;draw()}
+  });
+  $('#jf').addEventListener('input',e=>{const q=e.target.dataset.q;if(q!=null){st.mats[Number(q)].qty=e.target.value;sum()}else if(e.target.name==='price')sum()});
+  $('#jTadd').onclick=()=>{const v=$('#jTnew').value.trim();if(v){if(!allT.includes(v))allT.push(v);st.types.add(v);$('#jTnew').value='';draw()}};
+  $('#jTnew').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('#jTadd').click()}});
+  $('#jq').addEventListener('keydown',e=>{if(e.key==='Enter')e.preventDefault()});
+  $('#jq').addEventListener('input',e=>{
+    const q=e.target.value.trim().toLowerCase();const box=$('#jpick');
+    if(!q){box.hidden=true;return}
+    const res=S.items.filter(i=>q.split(/\s+/).every(t=>(i._h||(i._h=hay(i))).includes(t))).slice(0,8);
+    box.hidden=false;box.innerHTML=res.length?res.map(i=>`<button type="button" data-add="${esc(i.id)}"${i.stock==null||i.stock<=0?' disabled':''}><span>${esc(i.name)}</span><span style="color:var(--mute)">${i.stock==null?'未盤點':'庫存 '+esc(i.stock)}</span></button>`).join(''):'<div style="padding:9px 11px;color:var(--mute)">找不到</div>';
+  });
+  $('#jf').onsubmit=async e=>{
+    e.preventDefault();const f=e.target,b=$('#jsub');$('#jerr').textContent='';
+    if(!st.types.size){$('#jerr').textContent='請至少選一種工作類型';return}
+    for(const m of st.mats)if(!(Number(m.qty)>0)){$('#jerr').textContent='材料數量要大於 0';return}
+    b.disabled=true;
+    const job={types:[...st.types],model:f.model.value,year:f.year.value,ctype:st.ctype,ref:st.ctype==='介紹'?f.ref.value:'',price:f.price.value,pay:st.pay,date:f.date.value,note:f.note.value,mats:st.mats.map(m=>({itemId:m.itemId,qty:Number(m.qty)}))};
+    let d;try{d=await api({mat:'jobSave',job})}catch(x){d={ok:false,error:'連線失敗'}}
+    if(!d.ok){$('#jerr').textContent=d.error==='pin'?'登入已失效，請重新登入':d.error;b.disabled=false;return}
+    dlg.close();toast('已記錄'+(d.unknownCost?`（${d.unknownCost} 項材料沒成本，利潤可能偏高）`:''));S.tab='jobs';await load(false);
+  };
+  draw();
+}
+$('#bJob').onclick=newJob;
 
 /* ---------- 匯出 ---------- */
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
