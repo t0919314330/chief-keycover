@@ -315,32 +315,44 @@ function openEdit(i){
 $('#bNew').onclick=()=>openEdit(null);
 
 /* ---------- 盤點模式 ---------- */
+const skipGet=()=>{try{return new Set(JSON.parse(localStorage.getItem('mskip')||'[]'))}catch(e){return new Set()}};
+const skipSet=set=>{try{localStorage.setItem('mskip',JSON.stringify([...set]))}catch(e){}};
 function startCount(){
-  const q=S.items.filter(needCount).sort((a,b)=>(a.loc||'').localeCompare(b.loc||'','zh-Hant')||a.name.localeCompare(b.name,'zh-Hant')).map(i=>i.id);
-  if(!q.length){toast('目前沒有待盤點的品項');return}
-  let n=0,done=0;
+  const skipped=skipGet();
+  const all=S.items.filter(needCount).sort((a,b)=>(a.loc||'').localeCompare(b.loc||'','zh-Hant')||a.name.localeCompare(b.name,'zh-Hant'));
+  const hiddenN=all.filter(i=>skipped.has(i.id)).length;
+  const q=all.filter(i=>!skipped.has(i.id)).map(i=>i.id);
+  if(!q.length){
+    if(hiddenN){openDlg(`<div class="dh"><h2>盤點</h2><button class="btn sm" data-close>關閉</button></div><div class="db"><p>剩下的 ${hiddenN} 項都是你之前略過的。</p><div class="acts"><button class="btn pri" id="cre">重新顯示略過的</button></div></div>`);$('#cre').onclick=()=>{skipSet(new Set());startCount()}}
+    else toast('目前沒有待盤點的品項');
+    return;
+  }
+  let n=0,done=0;const hist=[];
+  const live=id=>S.items.find(x=>x.id===id);
+  const advance=()=>{hist.push(n);n++;step()};
   const step=()=>{
-    while(n<q.length&&!S.items.find(x=>x.id===q[n]))n++;
+    while(n<q.length&&!live(q[n]))n++;
     if(n>=q.length){dlg.close();toast(`盤點結束，本次完成 ${done} 項`);load(false);return}
-    const i=S.items.find(x=>x.id===q[n]);
+    const i=live(q[n]);
     openDlg(`<div class="dh"><h2>盤點 ${n+1} / ${q.length}</h2><button class="btn sm" data-close>結束</button></div><div class="db"><form id="cf">
     <p style="margin:0 0 4px;font-size:1.05rem"><b>${esc(i.name)}</b></p>
     <p style="margin:0 0 8px;color:var(--mute);font-size:.85rem">${esc(i.brand)}${i.part?' · 料號 '+esc(i.part):''}${i.loc?' · 位置 '+esc(i.loc):''}${i.freq?' · '+esc(i.freq):''}</p>
-    <p style="margin:0 0 8px;color:var(--mute);font-size:.85rem">系統目前：${i.stock==null?'尚未盤點':esc(i.stock)+' '+esc(i.unit)}</p>
+    <p style="margin:0 0 8px;color:var(--mute);font-size:.85rem">系統目前：${i.stock==null?'尚未盤點':esc(i.stock)+' '+esc(i.unit)}${hiddenN?'　（略過的 '+hiddenN+' 項先不顯示）':''}</p>
     <label class="fld">實際點到的數量（${esc(i.unit)}）<input name="qty" type="number" inputmode="decimal" step="any" min="0" required autofocus></label>
     <p class="err" id="cerr" role="alert"></p>
-    <div class="acts"><button class="btn pri" id="csub">確認，下一項</button><button class="btn" type="button" id="cskip">略過</button>${i.stock!=null?'<button class="btn" type="button" id="csame">數量沒變</button>':''}<button class="btn" type="button" id="cdel">刪除這項</button></div></form></div>`);
+    <div class="acts"><button class="btn pri" id="csub">確認，下一項</button><button class="btn" type="button" id="cback"${hist.length?'':' disabled'}>上一項</button><button class="btn" type="button" id="cskip">略過</button>${i.stock!=null?'<button class="btn" type="button" id="csame">數量沒變</button>':''}<button class="btn" type="button" id="cdel">刪除這項</button></div></form></div>`);
     dlg.onclose=()=>{dlg.onclose=null;if(done)load(false)};
     const save=async qty=>{
       const b=$('#csub');b.disabled=true;$('#cerr').textContent='';
       let d;try{d=await api({mat:'move',itemId:i.id,kind:'count',qty,note:'盤點模式'})}catch(x){d={ok:false,error:'連線失敗'}}
       if(!d.ok){$('#cerr').textContent=d.error==='pin'?'登入已失效，請重新登入':d.error;b.disabled=false;return}
-      i.stock=Number(qty);i.counted=new Date().toISOString();done++;n++;step();
+      i.stock=Number(qty);i.counted=new Date().toISOString();done++;advance();
     };
     $('#cf').onsubmit=e=>{e.preventDefault();save(new FormData(e.target).get('qty'))};
-    $('#cskip').onclick=()=>{n++;step()};
+    $('#cback').onclick=()=>{if(!hist.length)return;n=hist.pop();const sk=skipGet();sk.delete(q[n]);skipSet(sk);step()};
+    $('#cskip').onclick=()=>{const sk=skipGet();sk.add(i.id);skipSet(sk);advance()};
     const sm=$('#csame');if(sm)sm.onclick=()=>save(i.stock);
-    armDelete($('#cdel'),i,()=>{S.items=S.items.filter(x=>x.id!==i.id);done++;n++;toast('已刪除');step()},m=>{$('#cerr').textContent=m});
+    armDelete($('#cdel'),i,()=>{S.items=S.items.filter(x=>x.id!==i.id);done++;toast('已刪除');advance()},m=>{$('#cerr').textContent=m});
   };
   step();
 }
