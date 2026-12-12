@@ -146,7 +146,7 @@ const S={items:[],moves:[],jobs:[],rate:5,tab:'all',brand:'全部',q:'',sort:'na
 const JTYPES=['複製鑰匙','鑰匙全丟','方向盤鎖維修','鎖頭維修','防盜電腦維修','引擎電腦維修'];
 const CTYPES=['車行','保養廠','當舖','一般客','介紹'];
 const PAYS=['現金','轉帳','未收款'];
-const KIND={opening:'期初',in:'進貨',out:'使用',count:'盤點',history:'歷史'};
+const KIND={opening:'期初',in:'進貨',out:'使用',count:'盤點',history:'歷史',delete:'刪除'};
 const STALE_DAYS=60;
 
 async function api(body){
@@ -256,12 +256,21 @@ function openDetail(id){
   <dt>頻率</dt><dd>${esc(i.freq)||'—'}</dd><dt>晶片</dt><dd>${esc(i.chip)||'—'}</dd><dt>來源</dt><dd>${esc(i.source)||'—'}</dd><dt>位置</dt><dd>${esc(i.loc)||'—'}</dd>
   <dt>單位成本</dt><dd>${esc(nt(i.cost))}</dd><dt>庫存價值</dt><dd>${i.stock!=null&&i.cost!=null?esc(nt(i.stock*i.cost)):'—'}</dd>
   <dt>最後盤點</dt><dd>${i.counted?esc(fmtDate(i.counted)):'尚無實際盤點紀錄'}</dd></dl>
-  <div class="acts"><button class="btn pri" data-mv="in">進貨</button><button class="btn" data-mv="out">使用</button><button class="btn" data-mv="count">盤點</button><button class="btn" data-edit>編輯</button></div>
+  <div class="acts"><button class="btn pri" data-mv="in">進貨</button><button class="btn" data-mv="out">使用</button><button class="btn" data-mv="count">盤點</button><button class="btn" data-edit>編輯</button><button class="btn" id="idel">刪除</button></div><p class="err" id="derr" role="alert"></p>
   ${fit?`<h3 style="font-size:.9rem;margin:14px 0 4px">適配車型</h3>${fit}`:''}
   ${i.notes?`<h3 style="font-size:.9rem;margin:14px 0 4px">備註</h3><pre class="nt">${esc(i.notes)}</pre>`:''}
   ${mv.length?`<h3 style="font-size:.9rem;margin:14px 0 4px">最近異動</h3>`+mv.map(m=>`<div class="fit">${esc(fmtDate(m.time))} ${esc(KIND[m.kind]||m.kind)} ${m.delta>0?'+':''}${esc(m.delta)} → 餘 ${esc(m.balance)}</div>`).join(''):''}</div>`);
   dlg.querySelectorAll('[data-mv]').forEach(b=>b.onclick=()=>openMove(i,b.dataset.mv));
   dlg.querySelector('[data-edit]').onclick=()=>openEdit(i);
+  armDelete($('#idel'),i,()=>{dlg.close();toast('已刪除');load(false)},m=>{$('#derr').textContent=m});
+}
+function armDelete(btn,i,onOk,onErr){
+  btn.onclick=async()=>{
+    if(!btn.dataset.sure){btn.dataset.sure=1;btn.textContent='確定刪除？再按一次';return}
+    btn.disabled=true;let d;try{d=await api({mat:'delete',itemId:i.id})}catch(x){d={ok:false,error:'連線失敗'}}
+    if(!d.ok){onErr(d.error==='pin'?'登入已失效，請重新登入':d.error);btn.disabled=false;return}
+    onOk();
+  };
 }
 function openMove(i,kind){
   const label={in:'進貨',out:'使用',count:'盤點'}[kind];
@@ -320,7 +329,7 @@ function startCount(){
     <p style="margin:0 0 8px;color:var(--mute);font-size:.85rem">系統目前：${i.stock==null?'尚未盤點':esc(i.stock)+' '+esc(i.unit)}</p>
     <label class="fld">實際點到的數量（${esc(i.unit)}）<input name="qty" type="number" inputmode="decimal" step="any" min="0" required autofocus></label>
     <p class="err" id="cerr" role="alert"></p>
-    <div class="acts"><button class="btn pri" id="csub">確認，下一項</button><button class="btn" type="button" id="cskip">略過</button>${i.stock!=null?'<button class="btn" type="button" id="csame">數量沒變</button>':''}</div></form></div>`);
+    <div class="acts"><button class="btn pri" id="csub">確認，下一項</button><button class="btn" type="button" id="cskip">略過</button>${i.stock!=null?'<button class="btn" type="button" id="csame">數量沒變</button>':''}<button class="btn" type="button" id="cdel">刪除這項</button></div></form></div>`);
     dlg.onclose=()=>{dlg.onclose=null;if(done)load(false)};
     const save=async qty=>{
       const b=$('#csub');b.disabled=true;$('#cerr').textContent='';
@@ -331,6 +340,7 @@ function startCount(){
     $('#cf').onsubmit=e=>{e.preventDefault();save(new FormData(e.target).get('qty'))};
     $('#cskip').onclick=()=>{n++;step()};
     const sm=$('#csame');if(sm)sm.onclick=()=>save(i.stock);
+    armDelete($('#cdel'),i,()=>{S.items=S.items.filter(x=>x.id!==i.id);done++;n++;toast('已刪除');step()},m=>{$('#cerr').textContent=m});
   };
   step();
 }
