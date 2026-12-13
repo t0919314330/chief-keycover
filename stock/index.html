@@ -200,7 +200,7 @@ function render(){
   const it=S.items;
   const total=it.reduce((a,i)=>a+(i.stock||0),0),value=it.reduce((a,i)=>a+val(i),0);
   const low=it.filter(isLow).length,nc=it.filter(needCount).length,noCost=it.filter(i=>i.stock>0&&i.cost==null).length;
-  $('#stats').innerHTML=[[it.length,'品項數'],[total.toLocaleString('en-US'),'庫存總數'],[nt(value),'庫存價值'+(noCost?`（另 ${noCost} 項無成本）`:'')],[low,'低庫存'],[nc,'待盤點']]
+  $('#stats').innerHTML=[[it.length,'品項數'],[total.toLocaleString('en-US'),'庫存總數'],[nt(value),'庫存價值'+(noCost?`（另 ${noCost} 項無成本）`:'')],[low,'低庫存'],[`${it.length-nc} / ${it.length}`,'已盤點']]
     .map(([a,b])=>`<div class="stat"><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join('');
   $('#tabs').innerHTML=[['all','全部',it.length],['low','低庫存',low],['count','待盤點',nc],['jobs','工作',S.jobs.filter(j=>j.status!=='作廢').length],['mov','進出紀錄',S.moves.length]]
     .map(([k,l,n])=>`<button class="tab" role="tab" data-tab="${k}" aria-selected="${S.tab===k}">${l}<i>${n}</i></button>`).join('');
@@ -315,29 +315,36 @@ function openEdit(i){
 $('#bNew').onclick=()=>openEdit(null);
 
 /* ---------- 盤點模式 ---------- */
-const skipGet=()=>{try{return new Set(JSON.parse(localStorage.getItem('mskip')||'[]'))}catch(e){return new Set()}};
-const skipSet=set=>{try{localStorage.setItem('mskip',JSON.stringify([...set]))}catch(e){}};
+const deferGet=()=>{try{return new Set(JSON.parse(localStorage.getItem('mskip')||'[]'))}catch(e){return new Set()}};
+const deferSet=set=>{try{localStorage.setItem('mskip',JSON.stringify([...set]))}catch(e){}};
 function startCount(){
-  const skipped=skipGet();
-  const all=S.items.filter(needCount).sort((a,b)=>(a.loc||'').localeCompare(b.loc||'','zh-Hant')||a.name.localeCompare(b.name,'zh-Hant'));
-  const hiddenN=all.filter(i=>skipped.has(i.id)).length;
-  const q=all.filter(i=>!skipped.has(i.id)).map(i=>i.id);
-  if(!q.length){
-    if(hiddenN){openDlg(`<div class="dh"><h2>盤點</h2><button class="btn sm" data-close>關閉</button></div><div class="db"><p>剩下的 ${hiddenN} 項都是你之前略過的。</p><div class="acts"><button class="btn pri" id="cre">重新顯示略過的</button></div></div>`);$('#cre').onclick=()=>{skipSet(new Set());startCount()}}
-    else toast('目前沒有待盤點的品項');
-    return;
-  }
-  let n=0,done=0;const hist=[];
+  const by={};S.items.forEach(i=>{const b=i.brand||'其他';(by[b]=by[b]||{t:0,r:0});by[b].t++;if(needCount(i))by[b].r++});
+  const names=Object.keys(by).sort((a,b)=>by[b].r-by[a].r||a.localeCompare(b,'zh-Hant'));
+  const tot=S.items.length,rem=S.items.filter(needCount).length;
+  if(!rem){toast('全部都盤點過了');return}
+  const row=(label,t,r,key)=>`<button class="btn" data-cb="${esc(key)}" style="display:flex;justify-content:space-between;width:100%;margin:6px 0;padding:12px 14px;font-size:1rem"${r?'':' disabled'}><span>${esc(label)}</span><span style="color:var(--mute)">${r?'剩 '+r+' 項':'✓ 完成'}　${t-r}/${t}</span></button>`;
+  openDlg(`<div class="dh"><h2>選擇要盤點的品牌</h2><button class="btn sm" data-close>關閉</button></div><div class="db">
+    <p style="margin:0 0 8px;color:var(--mute);font-size:.85rem">整體進度：已盤 ${tot-rem} / ${tot}（${Math.round((tot-rem)/tot*100)}%）。盤過的不會再出現，略過的會排到最後。</p>
+    ${row('全部品牌',tot,rem,'*')}${names.map(n=>row(n,by[n].t,by[n].r,n)).join('')}</div>`);
+  dlg.querySelectorAll('[data-cb]').forEach(b=>b.onclick=()=>runCount(b.dataset.cb));
+}
+function runCount(brand){
+  const def=deferGet();
+  const pool=S.items.filter(i=>needCount(i)&&(brand==='*'||(i.brand||'其他')===brand));
+  const q=pool.sort((a,b)=>(def.has(a.id)-def.has(b.id))||(a.loc||'').localeCompare(b.loc||'','zh-Hant')||a.name.localeCompare(b.name,'zh-Hant')).map(i=>i.id);
+  let n=0,done=0;const hist=[],requeued=new Set();
   const live=id=>S.items.find(x=>x.id===id);
+  const inBrand=i=>brand==='*'||(i.brand||'其他')===brand;
   const advance=()=>{hist.push(n);n++;step()};
   const step=()=>{
-    while(n<q.length&&!live(q[n]))n++;
-    if(n>=q.length){dlg.close();toast(`盤點結束，本次完成 ${done} 項`);load(false);return}
+    while(n<q.length&&(!live(q[n])||!needCount(live(q[n]))))n++;
+    if(n>=q.length){dlg.close();toast(`${brand==='*'?'':brand+' '}盤點告一段落，本次完成 ${done} 項`);load(false);return}
     const i=live(q[n]);
-    openDlg(`<div class="dh"><h2>盤點 ${n+1} / ${q.length}</h2><button class="btn sm" data-close>結束</button></div><div class="db"><form id="cf">
+    const all=S.items.filter(inBrand),left=all.filter(needCount).length;
+    openDlg(`<div class="dh"><h2>${brand==='*'?'全部':esc(brand)}｜已盤 ${all.length-left} / ${all.length}</h2><button class="btn sm" data-close>結束</button></div><div class="db"><form id="cf">
     <p style="margin:0 0 4px;font-size:1.05rem"><b>${esc(i.name)}</b></p>
     <p style="margin:0 0 8px;color:var(--mute);font-size:.85rem">${esc(i.brand)}${i.part?' · 料號 '+esc(i.part):''}${i.loc?' · 位置 '+esc(i.loc):''}${i.freq?' · '+esc(i.freq):''}</p>
-    <p style="margin:0 0 8px;color:var(--mute);font-size:.85rem">系統目前：${i.stock==null?'尚未盤點':esc(i.stock)+' '+esc(i.unit)}${hiddenN?'　（略過的 '+hiddenN+' 項先不顯示）':''}</p>
+    <p style="margin:0 0 8px;color:var(--mute);font-size:.85rem">系統目前：${i.stock==null?'尚未盤點':esc(i.stock)+' '+esc(i.unit)}${deferGet().has(i.id)?'　<span class="tag unc">之前略過</span>':''}</p>
     <label class="fld">實際點到的數量（${esc(i.unit)}）<input name="qty" type="number" inputmode="decimal" step="any" min="0" required autofocus></label>
     <p class="err" id="cerr" role="alert"></p>
     <div class="acts"><button class="btn pri" id="csub">確認，下一項</button><button class="btn" type="button" id="cback"${hist.length?'':' disabled'}>上一項</button><button class="btn" type="button" id="cskip">略過</button>${i.stock!=null?'<button class="btn" type="button" id="csame">數量沒變</button>':''}<button class="btn" type="button" id="cdel">刪除這項</button></div></form></div>`);
@@ -346,11 +353,13 @@ function startCount(){
       const b=$('#csub');b.disabled=true;$('#cerr').textContent='';
       let d;try{d=await api({mat:'move',itemId:i.id,kind:'count',qty,note:'盤點模式'})}catch(x){d={ok:false,error:'連線失敗'}}
       if(!d.ok){$('#cerr').textContent=d.error==='pin'?'登入已失效，請重新登入':d.error;b.disabled=false;return}
-      i.stock=Number(qty);i.counted=new Date().toISOString();done++;advance();
+      i.stock=Number(qty);i.counted=new Date().toISOString();
+      const df=deferGet();if(df.delete(i.id))deferSet(df);
+      done++;advance();
     };
     $('#cf').onsubmit=e=>{e.preventDefault();save(new FormData(e.target).get('qty'))};
-    $('#cback').onclick=()=>{if(!hist.length)return;n=hist.pop();const sk=skipGet();sk.delete(q[n]);skipSet(sk);step()};
-    $('#cskip').onclick=()=>{const sk=skipGet();sk.add(i.id);skipSet(sk);advance()};
+    $('#cback').onclick=()=>{if(hist.length){n=hist.pop();step()}};
+    $('#cskip').onclick=()=>{const df=deferGet();df.add(i.id);deferSet(df);if(!requeued.has(i.id)){requeued.add(i.id);q.push(i.id)}advance()};
     const sm=$('#csame');if(sm)sm.onclick=()=>save(i.stock);
     armDelete($('#cdel'),i,()=>{S.items=S.items.filter(x=>x.id!==i.id);done++;toast('已刪除');advance()},m=>{$('#cerr').textContent=m});
   };
