@@ -88,6 +88,9 @@ pre.nt{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border-r
 .step button:active{background:var(--accent);color:var(--accent-fg)}
 .step input{text-align:center;font-size:1.5rem;font-variant-numeric:tabular-nums;min-height:54px}
 .nm-edit{display:flex;gap:6px;margin:0 0 8px}.nm-edit input{flex:1}
+.bl{display:flex;gap:10px;align-items:center;padding:11px 4px;border-bottom:1px solid var(--line);font-size:.92rem;min-height:48px}
+.bl input{width:22px;height:22px;flex:none}.bl span{flex:1;min-width:0;overflow-wrap:anywhere}.bl small{display:block;color:var(--mute);font-size:.75rem}.bl b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.bsticky{position:sticky;bottom:0;background:var(--card);padding:10px 0 2px;display:flex;gap:8px;flex-wrap:wrap}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -347,6 +350,40 @@ function startCount(){
     ${row('全部品牌',tot,rem,'*')}${names.map(n=>row(n,by[n].t,by[n].r,n)).join('')}</div>`);
   dlg.querySelectorAll('[data-cb]').forEach(b=>b.onclick=()=>runCount(b.dataset.cb));
 }
+function batchSame(brand,back){
+  const def=deferGet();
+  const list=S.items.filter(i=>needCount(i)&&i.stock!=null&&(brand==='*'||(i.brand||'其他')===brand))
+    .sort((a,b)=>(a.loc||'').localeCompare(b.loc||'','zh-Hant')||a.name.localeCompare(b.name,'zh-Hant'));
+  if(!list.length){toast('這個範圍沒有可勾選的品項（需要系統已有數量）');back();return}
+  openDlg(`<div class="dh"><h2>${brand==='*'?'全部':esc(brand)}｜勾選數量沒變的</h2><button class="btn sm" data-close>關閉</button></div><div class="db">
+    <p style="margin:0 0 6px;color:var(--mute);font-size:.85rem">只列出系統已有數量、還沒盤的品項。實際點過、數量跟系統一樣的就勾起來，一次確認。數量有變的不要勾，回去逐項盤。</p>
+    <div class="acts" style="margin:0 0 4px"><button class="btn sm" type="button" id="ball">全選</button><button class="btn sm" type="button" id="bnone">全不選</button></div>
+    <div id="blist">${list.map(i=>`<label class="bl"><input type="checkbox" value="${esc(i.id)}"><span>${esc(i.name)}<small>${esc(i.brand||'')}${i.loc?' · 位置 '+esc(i.loc):''}${def.has(i.id)?' · 之前略過':''}</small></span><b>${esc(i.stock)} ${esc(i.unit)}</b></label>`).join('')}</div>
+    <p class="err" id="berr" role="alert"></p>
+    <div class="bsticky"><button class="btn pri" id="bok" disabled>確認 0 項沒變</button><button class="btn" id="bback" type="button">回逐項盤點</button></div></div>`);
+  const boxes=()=>[...dlg.querySelectorAll('#blist input')];
+  const upd=()=>{const n=boxes().filter(c=>c.checked).length;$('#bok').textContent=`確認 ${n} 項沒變`;$('#bok').disabled=!n};
+  dlg.querySelector('#blist').addEventListener('change',upd);
+  $('#ball').onclick=()=>{boxes().forEach(c=>c.checked=true);upd()};
+  $('#bnone').onclick=()=>{boxes().forEach(c=>c.checked=false);upd()};
+  $('#bback').onclick=()=>back();
+  $('#bok').onclick=async()=>{
+    const ids=boxes().filter(c=>c.checked).map(c=>c.value);const b=$('#bok');b.disabled=true;$('#bback').disabled=true;
+    let ok=0,fail=0,err='';
+    for(const id of ids){
+      const it=S.items.find(x=>x.id===id);if(!it||it.stock==null)continue;
+      b.textContent=`處理中 ${ok+fail+1} / ${ids.length}…`;
+      let d;try{d=await api({mat:'move',itemId:id,kind:'count',qty:it.stock,note:'盤點模式（數量沒變）'})}catch(x){d={ok:false,error:'連線失敗'}}
+      if(d.ok){it.counted=new Date().toISOString();const df=deferGet();if(df.delete(id))deferSet(df);ok++}
+      else{fail++;err=d.error==='pin'?'登入已失效，請重新登入':d.error;if(d.error==='pin')break}
+    }
+    toast(fail?`完成 ${ok} 項，${fail} 項失敗`:`已確認 ${ok} 項數量沒變`);
+    if(fail){$('#berr').textContent='有項目沒成功：'+err+'（成功的已記錄，失敗的還在待盤清單）';b.textContent='重試剩下的';b.disabled=false;$('#bback').disabled=false;
+      // 移除已成功的列
+      boxes().forEach(c=>{const it=S.items.find(x=>x.id===c.value);if(it&&!needCount(it))c.closest('label').remove()});upd();return}
+    await load(false);back();
+  };
+}
 function runCount(brand){
   const def=deferGet();
   const pool=S.items.filter(i=>needCount(i)&&(brand==='*'||(i.brand||'其他')===brand));
@@ -366,7 +403,7 @@ function runCount(brand){
     <p style="margin:0 0 8px;color:var(--mute);font-size:.85rem">系統目前：${i.stock==null?'尚未盤點':esc(i.stock)+' '+esc(i.unit)}${deferGet().has(i.id)?'　<span class="tag unc">之前略過</span>':''}</p>
     <div class="fld">實際點到的數量（${esc(i.unit)}）　可按 −／＋ 調整，或直接輸入${stepHtml(0)}</div>
     <p class="err" id="cerr" role="alert"></p>
-    <div class="acts"><button class="btn pri" id="csub">確認，下一項</button><button class="btn" type="button" id="cback"${hist.length?'':' disabled'}>上一項</button><button class="btn" type="button" id="cskip">略過</button>${i.stock!=null?'<button class="btn" type="button" id="csame">數量沒變</button>':''}<button class="btn" type="button" id="cdel">刪除這項</button></div></form></div>`);
+    <div class="acts"><button class="btn pri" id="csub">確認，下一項</button><button class="btn" type="button" id="cback"${hist.length?'':' disabled'}>上一項</button><button class="btn" type="button" id="cskip">略過</button>${i.stock!=null?'<button class="btn" type="button" id="csame">數量沒變</button>':''}<button class="btn" type="button" id="cbatch">勾選沒變的</button><button class="btn" type="button" id="cdel">刪除這項</button></div></form></div>`);
     dlg.onclose=()=>{dlg.onclose=null;if(done)load(false)};
     const save=async qty=>{
       const b=$('#csub');b.disabled=true;$('#cerr').textContent='';
@@ -396,6 +433,7 @@ function runCount(brand){
     $('#cback').onclick=()=>{if(hist.length){n=hist.pop();step()}};
     $('#cskip').onclick=()=>{const df=deferGet();df.add(i.id);deferSet(df);if(!requeued.has(i.id)){requeued.add(i.id);q.push(i.id)}advance()};
     const sm=$('#csame');if(sm)sm.onclick=()=>save(i.stock);
+    $('#cbatch').onclick=()=>batchSame(brand,()=>{n=Math.min(n,q.length);step()});
     armDelete($('#cdel'),i,()=>{S.items=S.items.filter(x=>x.id!==i.id);done++;toast('已刪除');advance()},m=>{$('#cerr').textContent=m});
   };
   step();
