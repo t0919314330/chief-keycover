@@ -83,6 +83,11 @@ pre.nt{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border-r
 .job.void{opacity:.5;text-decoration:line-through}
 .job .t{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
 .job .pr{display:flex;justify-content:space-between;gap:8px;font-variant-numeric:tabular-nums}
+.step{display:grid;grid-template-columns:58px 1fr 58px;gap:8px;align-items:stretch}
+.step button{font-size:1.7rem;line-height:1;min-height:54px;border:1px solid var(--line);background:var(--chip);border-radius:10px;color:var(--fg);touch-action:manipulation;user-select:none}
+.step button:active{background:var(--accent);color:var(--accent-fg)}
+.step input{text-align:center;font-size:1.5rem;font-variant-numeric:tabular-nums;min-height:54px}
+.nm-edit{display:flex;gap:6px;margin:0 0 8px}.nm-edit input{flex:1}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -272,18 +277,32 @@ function armDelete(btn,i,onOk,onErr){
     onOk();
   };
 }
+const stepHtml=(min,req=true)=>`<div class="step"><button type="button" data-st="-1" aria-label="減 1">−</button><input name="qty" type="number" inputmode="decimal" step="any" min="${min}"${req?' required':''} autofocus><button type="button" data-st="1" aria-label="加 1">＋</button></div>`;
+function wireStep(root,base,min){
+  const inp=root.querySelector('input[name=qty]');
+  const bump=d=>{const raw=inp.value.trim();let v=raw===''?(Number(base)||0):Number(raw);if(!isFinite(v))v=0;v=Math.round((v+d)*10000)/10000;if(v<min)v=min>0?min:0;inp.value=v};
+  root.querySelectorAll('[data-st]').forEach(b=>{
+    const d=Number(b.dataset.st);let t=null,rep=null;
+    const stop=()=>{clearTimeout(t);clearInterval(rep);t=rep=null};
+    b.addEventListener('pointerdown',e=>{e.preventDefault();bump(d);t=setTimeout(()=>{rep=setInterval(()=>bump(d),110)},450)});
+    ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,stop));
+    b.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();bump(d)}});
+    b.addEventListener('contextmenu',e=>e.preventDefault());
+  });
+}
 function openMove(i,kind){
   const label={in:'進貨',out:'使用',count:'盤點'}[kind];
   const cur=localStorage.getItem('mrate')||S.rate;
   openDlg(`<div class="dh"><h2>${label}｜${esc(i.name)}</h2><button class="btn sm" data-close>取消</button></div><div class="db"><form id="mf">
   <p style="margin:4px 0;color:var(--mute);font-size:.85rem">目前庫存：${i.stock==null?'尚未盤點':esc(i.stock)+' '+esc(i.unit)}</p>
-  <label class="fld">${kind==='count'?'實際點到的數量':'數量'}<input name="qty" type="number" inputmode="decimal" step="any" min="${kind==='count'?0:0.0001}" required autofocus></label>
+  <div class="fld">${kind==='count'?'實際點到的數量':'數量'}（可按 −／＋，或直接輸入）${stepHtml(kind==='count'?0:0.0001)}</div>
   ${kind==='in'?`<div class="two"><label class="fld">單價（可留空）<input name="uc" type="number" inputmode="decimal" step="any" min="0"></label>
   <label class="fld">幣別<select name="cur"><option value="CNY">人民幣 CNY</option><option value="NT">新台幣 NT$</option></select></label></div>
   <label class="fld">匯率（CNY→NT$）<input name="rate" type="number" inputmode="decimal" step="any" min="0" value="${esc(cur)}"></label>`:''}
   <label class="fld">備註（例：案件、車牌、訂單尾碼）<input name="note" type="text" maxlength="300"></label>
   <p class="err" id="merr" role="alert"></p>
   <div class="acts"><button class="btn pri" id="msub">確認${label}</button></div></form></div>`);
+  wireStep($('#mf'),kind==='count'?i.stock:0,kind==='count'?0:0.0001);
   $('#mf').onsubmit=async e=>{
     e.preventDefault();const f=new FormData(e.target),b=$('#msub');b.disabled=true;$('#merr').textContent='';
     const body={mat:'move',itemId:i.id,kind,qty:f.get('qty'),note:f.get('note')};
@@ -342,10 +361,10 @@ function runCount(brand){
     const i=live(q[n]);
     const all=S.items.filter(inBrand),left=all.filter(needCount).length;
     openDlg(`<div class="dh"><h2>${brand==='*'?'全部':esc(brand)}｜已盤 ${all.length-left} / ${all.length}</h2><button class="btn sm" data-close>結束</button></div><div class="db"><form id="cf">
-    <p style="margin:0 0 4px;font-size:1.05rem"><b>${esc(i.name)}</b></p>
+    <p style="margin:0 0 4px;font-size:1.05rem" id="cname"><b>${esc(i.name)}</b> <button class="btn sm" type="button" id="cren">改名</button></p>
     <p style="margin:0 0 8px;color:var(--mute);font-size:.85rem">${esc(i.brand)}${i.part?' · 料號 '+esc(i.part):''}${i.loc?' · 位置 '+esc(i.loc):''}${i.freq?' · '+esc(i.freq):''}</p>
     <p style="margin:0 0 8px;color:var(--mute);font-size:.85rem">系統目前：${i.stock==null?'尚未盤點':esc(i.stock)+' '+esc(i.unit)}${deferGet().has(i.id)?'　<span class="tag unc">之前略過</span>':''}</p>
-    <label class="fld">實際點到的數量（${esc(i.unit)}）<input name="qty" type="number" inputmode="decimal" step="any" min="0" required autofocus></label>
+    <div class="fld">實際點到的數量（${esc(i.unit)}）　可按 −／＋ 調整，或直接輸入${stepHtml(0)}</div>
     <p class="err" id="cerr" role="alert"></p>
     <div class="acts"><button class="btn pri" id="csub">確認，下一項</button><button class="btn" type="button" id="cback"${hist.length?'':' disabled'}>上一項</button><button class="btn" type="button" id="cskip">略過</button>${i.stock!=null?'<button class="btn" type="button" id="csame">數量沒變</button>':''}<button class="btn" type="button" id="cdel">刪除這項</button></div></form></div>`);
     dlg.onclose=()=>{dlg.onclose=null;if(done)load(false)};
@@ -356,6 +375,22 @@ function runCount(brand){
       i.stock=Number(qty);i.counted=new Date().toISOString();
       const df=deferGet();if(df.delete(i.id))deferSet(df);
       done++;advance();
+    };
+    wireStep($('#cf'),i.stock,0);
+    $('#cren').onclick=()=>{
+      const box=$('#cname');box.innerHTML=`<span class="nm-edit" style="width:100%"><input id="cnin" type="text" maxlength="120" value="${esc(i.name)}"><button class="btn pri sm" type="button" id="cnok">儲存</button><button class="btn sm" type="button" id="cnno">取消</button></span>`;
+      const inp=$('#cnin');inp.focus();inp.select();
+      $('#cnno').onclick=()=>step();
+      const doSave=async()=>{
+        const nn=inp.value.trim();if(!nn){$('#cerr').textContent='名稱不能空白';return}
+        if(nn===i.name){step();return}
+        const it={};['brand','sku','part','freq','chip','source','loc','unit','min','notes'].forEach(k=>it[k]=i[k]==null?'':i[k]);
+        it.cost=i.cost==null?'':i.cost;it.name=nn;it.id=i.id;
+        $('#cnok').disabled=true;let d;try{d=await api({mat:'save',item:it})}catch(x){d={ok:false,error:'連線失敗'}}
+        if(!d.ok){$('#cerr').textContent=d.error==='pin'?'登入已失效，請重新登入':d.error;$('#cnok').disabled=false;return}
+        i.name=nn;toast('已改名');step();
+      };
+      $('#cnok').onclick=doSave;inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();doSave()}});
     };
     $('#cf').onsubmit=e=>{e.preventDefault();save(new FormData(e.target).get('qty'))};
     $('#cback').onclick=()=>{if(hist.length){n=hist.pop();step()}};
