@@ -316,10 +316,10 @@ function openMove(i,kind){
   };
 }
 function openEdit(i){
-  const isNew=!i;i=i||{name:'',sku:'',part:'',chip:'',freq:'',source:'',loc:'',brand:'',unit:'個',min:0,notes:'',cost:null};
+  const isNew=!i;i=i||{name:'',sku:'',part:'',chip:'',freq:'',source:'',loc:'',brand:(S.brand&&S.brand!=='全部'&&S.brand!=='其他')?S.brand:'',unit:'個',min:0,notes:'',cost:null};
   const f=(k,l,t='text')=>`<label class="fld">${l}<input name="${k}" type="${t}" value="${esc(i[k]==null?'':i[k])}"></label>`;
   openDlg(`<div class="dh"><h2>${isNew?'新增品項':'編輯品項'}</h2><button class="btn sm" data-close>取消</button></div><div class="db"><form id="ef">
-  ${f('name','名稱（必填）')}<div class="two">${f('brand','品牌')}${f('sku','SKU／內部代號')}</div>
+  ${f('name','名稱（必填）')}<div class="two"><label class="fld">品牌<input name="brand" type="text" list="brandlist" value="${esc(i.brand==null?'':i.brand)}" autocomplete="off"><datalist id="brandlist">${[...new Set(S.items.map(x=>x.brand).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-Hant')).map(b=>`<option value="${esc(b)}">`).join('')}</datalist></label>${f('sku','SKU／內部代號')}</div>
   <div class="two">${f('part','零件料號')}${f('freq','頻率')}</div><div class="two">${f('chip','晶片')}${f('source','來源／供應商')}</div>
   <div class="two">${f('loc','存放位置')}${f('unit','單位（隻、個…）')}</div>
   <div class="two">${f('min','警戒數量（低於或等於就提醒）','number')}<label class="fld">單位成本 NT$（進貨時會自動換算平均）<input name="cost" type="number" step="any" min="0" value="${i.cost==null?'':esc(i.cost)}"></label></div>
