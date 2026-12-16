@@ -64,6 +64,7 @@ pre.nt{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border-r
 .fit{font-size:.8125rem;margin:2px 0;color:var(--mute)}
 .fld{display:grid;gap:3px;margin:8px 0;font-size:.8125rem;color:var(--mute)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.one{display:grid;gap:8px}
 .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .err{color:var(--bad);font-size:.85rem;min-height:1.2em;margin:6px 0 0}
 .login{max-width:340px;margin:18vh auto 0;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
@@ -260,7 +261,7 @@ function openDetail(id){
   const fit=(i.fit||[]).map(f=>`<div class="fit">${esc([f.brand,f.model,f.chassis,f.system,f.years,f.region].filter(Boolean).join(' · '))} ${f.verified?'✅已核實':'（待確認）'}</div>`).join('');
   openDlg(`<div class="dh"><h2>${esc(i.name)}</h2><button class="btn sm" data-close>關閉</button></div><div class="db">
   <dl class="kv"><dt>現有庫存</dt><dd><b>${i.stock==null?'尚未盤點':esc(i.stock)+' '+esc(i.unit)}</b>${i.min?'（警戒 '+esc(i.min)+'）':''}</dd>
-  <dt>品牌</dt><dd>${esc(i.brand)}</dd><dt>SKU</dt><dd>${esc(i.sku)}</dd><dt>零件料號</dt><dd>${esc(i.part)||'—'}</dd>
+  <dt>品牌</dt><dd>${esc(i.brand)}</dd><dt>零件料號</dt><dd>${esc(i.part)||'—'}</dd>
   <dt>頻率</dt><dd>${esc(i.freq)||'—'}</dd><dt>晶片</dt><dd>${esc(i.chip)||'—'}</dd><dt>來源</dt><dd>${esc(i.source)||'—'}</dd><dt>位置</dt><dd>${esc(i.loc)||'—'}</dd>
   <dt>單位成本</dt><dd>${esc(nt(i.cost))}</dd><dt>庫存價值</dt><dd>${i.stock!=null&&i.cost!=null?esc(nt(i.stock*i.cost)):'—'}</dd>
   <dt>最後盤點</dt><dd>${i.counted?esc(fmtDate(i.counted)):'尚無實際盤點紀錄'}</dd></dl>
@@ -319,7 +320,7 @@ function openEdit(i){
   const isNew=!i;i=i||{name:'',sku:'',part:'',chip:'',freq:'',source:'',loc:'',brand:(S.brand&&S.brand!=='全部'&&S.brand!=='其他')?S.brand:'',unit:'個',min:0,notes:'',cost:null};
   const f=(k,l,t='text')=>`<label class="fld">${l}<input name="${k}" type="${t}" value="${esc(i[k]==null?'':i[k])}"></label>`;
   openDlg(`<div class="dh"><h2>${isNew?'新增品項':'編輯品項'}</h2><button class="btn sm" data-close>取消</button></div><div class="db"><form id="ef">
-  ${f('name','名稱（必填）')}<div class="two"><div class="fld">品牌<select name="brandSel" id="bsel">${(()=>{const bs=[...new Set(S.items.map(x=>x.brand).filter(Boolean))].sort((x,y)=>x.localeCompare(y,'zh-Hant'));const cur=i.brand||'';return `<option value=""${cur?'':' selected'}>（未選品牌）</option>`+bs.map(x=>`<option value="${esc(x)}"${x===cur?' selected':''}>${esc(x)}</option>`).join('')+(cur&&!bs.includes(cur)?`<option value="${esc(cur)}" selected>${esc(cur)}</option>`:'')+'<option value="__new">＋ 新增品牌…</option>'})()}</select><input name="brandNew" id="bnew" type="text" maxlength="40" placeholder="輸入新品牌名稱" hidden style="margin-top:6px"></div>${f('sku','SKU／內部代號')}</div>
+  ${f('name','名稱（必填）')}<div class="one"><div class="fld">品牌<select name="brandSel" id="bsel">${(()=>{const bs=[...new Set(S.items.map(x=>x.brand).filter(Boolean))].sort((x,y)=>x.localeCompare(y,'zh-Hant'));const cur=i.brand||'';return `<option value=""${cur?'':' selected'}>（未選品牌）</option>`+bs.map(x=>`<option value="${esc(x)}"${x===cur?' selected':''}>${esc(x)}</option>`).join('')+(cur&&!bs.includes(cur)?`<option value="${esc(cur)}" selected>${esc(cur)}</option>`:'')+'<option value="__new">＋ 新增品牌…</option>'})()}</select><input name="brandNew" id="bnew" type="text" maxlength="40" placeholder="輸入新品牌名稱" hidden style="margin-top:6px"></div><input type="hidden" name="sku" value="${esc(i.sku==null?'':i.sku)}"></div>
   <div class="two">${f('part','零件料號')}${f('freq','頻率')}</div><div class="two">${f('chip','晶片')}${f('source','來源／供應商')}</div>
   <div class="two">${f('loc','存放位置')}${f('unit','單位（隻、個…）')}</div>
   <div class="two">${f('min','警戒數量（低於或等於就提醒）','number')}<label class="fld">單位成本 NT$（進貨時會自動換算平均）<input name="cost" type="number" step="any" min="0" value="${i.cost==null?'':esc(i.cost)}"></label></div>
