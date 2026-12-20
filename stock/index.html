@@ -111,7 +111,8 @@ pre.nt{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border-r
 <main id="app" hidden>
   <header>
     <h1>首席材料庫存</h1>
-    <button class="btn pri" id="bJob">＋ 記一筆工作</button>
+    <button class="btn pri" id="bQuick">⚡ 快速記</button>
+    <button class="btn" id="bJob">＋ 記一筆工作</button>
     <button class="btn" id="bCnt">盤點模式</button>
     <button class="btn" id="bNew">＋ 新增品項</button>
     <button class="btn" id="bCsv">匯出 CSV</button>
@@ -550,6 +551,129 @@ function newJob(){
   draw();
 }
 $('#bJob').onclick=newJob;
+/* ---------- 快速記（貼文字 → 拆成工作 → 確認後入帳） ---------- */
+const hw=s=>String(s||'').replace(/[Ａ-Ｚａ-ｚ０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/[：]/g,':').replace(/[，]/g,',').replace(/　/g,' ').replace(/×/g,'x');
+const QT=[[/複製|複制/,'複製鑰匙'],[/無樣|无样|全丟|全丢/,'鑰匙全丟'],[/開鎖|開門|开锁/,'開門'],[/鎖頭/,'鎖頭維修'],[/方向盤鎖|ELV/i,'方向盤鎖維修'],[/EIS|防盜電腦|防盜/i,'防盜電腦維修'],[/引擎電腦|ECU/i,'引擎電腦維修'],[/換殼|修鑰匙|換電池|修理/,'鑰匙維修／更換']];
+const QC=[['保養廠',/保養廠/],['車行',/車行/],['當舖',/當舖|當鋪/],['同行',/同行|鎖店代工/],['介紹',/介紹/],['一般客',/一般客/]];
+const aliasGet=()=>{try{return JSON.parse(localStorage.getItem('matAlias')||'{}')}catch(e){return{}}};
+const aliasSet=(k,id)=>{try{const a=aliasGet();a[k]=id;localStorage.setItem('matAlias',JSON.stringify(a))}catch(e){}};
+const mkey=s=>hw(s).toLowerCase().replace(/\s+/g,'');
+function qtoks(s){s=hw(s).toLowerCase();const t=new Set();(s.match(/[a-z0-9]+/g)||[]).forEach(x=>t.add(x));(s.match(/[\u4e00-\u9fff]+/g)||[]).forEach(w=>{if(w.length===1)t.add(w);for(let i=0;i<w.length-1;i++)t.add(w.slice(i,i+2))});return[...t]}
+function matchMat(txt){
+  const k=mkey(txt),al=aliasGet();
+  if(al[k]){const i=S.items.find(x=>x.id===al[k]);if(i)return{item:i,cands:[i],auto:true}}
+  const tk=qtoks(txt);if(!tk.length)return{item:null,cands:[],auto:false};
+  const sc=S.items.map(i=>{const h=(i._h||(i._h=hay(i))).replace(/／/g,'/');const hit=tk.filter(t=>h.includes(t)).length;return{i,s:hit/tk.length,l:i.name.length}}).filter(x=>x.s>0.5);
+  sc.sort((a,b)=>b.s-a.s||(b.i.stock>0)-(a.i.stock>0)||a.l-b.l);
+  const cands=sc.slice(0,6).map(x=>x.i);
+  const top=sc[0],second=sc[1];
+  const auto=!!top&&top.s>=0.999&&(!second||second.s<0.999||top.l<=second.l-0);
+  const many=sc.filter(x=>x.s>=0.999).length;
+  return{item:auto&&many===1?top.i:null,cands,auto:auto&&many===1,many};
+}
+function parseQuick(text){
+  const out=[];let curD=null;const now=new Date();const Y=now.getFullYear();
+  const today=new Date(Date.now()-now.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+  for(let raw of String(text).split(/\n+/)){
+    let line=hw(raw).trim();if(!line)continue;
+    const dm=line.match(/^(\d{1,2})[\/月.](\d{1,2})日?\s*/);
+    if(dm){curD=`${Y}-${String(dm[1]).padStart(2,'0')}-${String(dm[2]).padStart(2,'0')}`;line=line.slice(dm[0].length)}
+    if(!line)continue;
+    const j={date:curD||today,model:'',year:'',types:[],ctype:'',ref:'',price:'',pay:'現金',mats:[],note:'',raw};
+    let note=[];const full=line;
+    const rm=line.match(/備註\s*:?\s*(.*)$/);if(rm){note.push(rm[1]);line=line.slice(0,rm.index)}
+    const dc=line.match(/便宜\s*\d+[^\s用]*/);if(dc){note.push(dc[0]);line=line.replace(dc[0],' ')}
+    let mp='';const um=line.match(/(?:^|\s)(?:使用|用)\s*(.*)$/);if(um){mp=um[1];line=line.slice(0,um.index)}
+    const pm=line.match(/收\s*(\d+)/)||line.match(/(?:^|\s)(\d{3,6})(?=\s|$)/);
+    if(pm){j.price=pm[1];line=line.replace(pm[0],' ')}
+    else{const pm2=mp.match(/收\s*(\d+)/);if(pm2){j.price=pm2[1];mp=mp.replace(pm2[0],' ')}}
+    if(/未收款|欠款/.test(line))j.pay='未收款';else if(/轉帳|转账/.test(line))j.pay='轉帳';
+    QT.forEach(([re,t])=>{if(re.test(line)&&!j.types.includes(t))j.types.push(t)});
+    if(/無樣|全丟/.test(line)&&j.types.includes('複製鑰匙'))j.types=j.types.filter(t=>t!=='複製鑰匙');
+    if(!j.types.length)j.types=['複製鑰匙'];
+    for(const [c,re] of QC)if(re.test(full)){j.ctype=c;if(c==='介紹'&&/師傅/.test(full))j.ref='師傅';break}
+    const first=line.trim().split(/\s+/)[0]||'';j.model=first;
+    const ym=line.match(/\b(19|20)\d{2}\b/);if(ym)j.year=ym[0];
+    mp=mp.replace(/保養廠|車行|同行|師傅介紹|介紹|當舖|一般客/g,' ');
+    const re=/(.+?)\s*x\s*(\d+)(?=\s|$|,|、)/gi;let m,last=0;const mats=[];
+    while((m=re.exec(mp))){mats.push([m[1].replace(/^[\s,、]+|[\s,、]+$/g,''),Number(m[2])]);last=re.lastIndex}
+    const rest=mp.slice(last).split(/[,、]/).map(s=>s.trim()).filter(Boolean);
+    rest.forEach(s=>mats.push([s,1]));
+    j.mats=mats.filter(x=>x[0]).map(([n,q])=>{const r=matchMat(n);return{txt:n,qty:q,itemId:r.item?r.item.id:'',cands:r.cands.map(c=>c.id),free:false,cost:''}});
+    j.note=note.join('；');out.push(j);
+  }
+  return out;
+}
+function quickEntry(){
+  let jobs=[];
+  dlg.addEventListener('close',()=>{dlg.onclick=dlg.oninput=dlg.onchange=null},{once:true});
+  openDlg(`<div class="dh"><h2>快速記</h2><button class="btn sm" data-close>關閉</button></div><div class="db">
+  <p style="color:var(--mute);font-size:.85rem;margin:0 0 6px">一行一筆，日期可省略（沿用上一行）。例：<br>12/20 IS350 收3500 用VVDI 4D豐田x1 保養廠 備註：下週再來</p>
+  <textarea id="qt" rows="7" placeholder="貼上或輸入…" style="width:100%"></textarea>
+  <label style="display:flex;gap:8px;align-items:center;margin:8px 0;font-size:.9rem"><input type="checkbox" id="qd" checked style="width:auto"> 入帳時扣庫存（補記舊單請取消）</label>
+  <div class="acts"><button class="btn pri" id="qgo" style="flex:1;min-height:44px">解析</button></div>
+  <div id="qres"></div></div>`);
+  const draw=()=>{
+    const deduct=$('#qd').checked;
+    $('#qres').innerHTML=jobs.map((j,k)=>{
+      const unmatched=j.mats.some(m=>!m.itemId&&!m.free);
+      const eff=deduct&&!j.mats.some(m=>m.free)&&!unmatched;
+      let cost=0,unk=0;j.mats.forEach(m=>{const it=S.items.find(x=>x.id===m.itemId);const c=m.free?Number(m.cost):(it&&it.cost!=null?it.cost:null);if(c==null||isNaN(c)||!c)unk++;cost+=(c||0)*(Number(m.qty)||0)});
+      return `<div class="card-q" data-k="${k}" style="border:1px solid var(--line);border-radius:10px;padding:10px;margin:10px 0${j.done?';opacity:.5':''}">
+      <div class="two"><label class="fld">日期<input type="date" data-f="date" value="${esc(j.date)}"></label><label class="fld">車型<input type="text" data-f="model" value="${esc(j.model)}"></label></div>
+      <div class="two"><label class="fld">收費<input type="number" data-f="price" value="${esc(j.price)}"></label><label class="fld">付款<select data-f="pay">${PAYS.map(p=>`<option${p===j.pay?' selected':''}>${p}</option>`).join('')}</select></label></div>
+      <label class="fld">工作類型（用「、」分開）<input type="text" data-f="types" value="${esc(j.types.join('、'))}"></label>
+      <div class="two"><label class="fld">客人類型<input type="text" data-f="ctype" value="${esc(j.ctype)}"></label><label class="fld">介紹人<input type="text" data-f="ref" value="${esc(j.ref)}"></label></div>
+      ${j.mats.map((m,i)=>{const cur=S.items.find(x=>x.id===m.itemId);
+        return `<div style="margin:6px 0;font-size:.85rem"><div style="color:var(--mute)">「${esc(m.txt)}」</div><div class="mrow" style="grid-template-columns:1fr 70px auto"><select data-mi="${i}">${m.free?'':''}<option value="">${m.itemId?'—換一個—':'（請選庫存品項）'}</option>${[...new Set([m.itemId,...m.cands].filter(Boolean))].map(id=>{const it=S.items.find(x=>x.id===id);return it?`<option value="${esc(id)}"${id===m.itemId?' selected':''}>${esc(it.name)}（庫存${it.stock==null?'?':esc(it.stock)}，${it.cost?esc(nt(it.cost)):'無成本'}）</option>`:''}).join('')}<option value="__free"${m.free?' selected':''}>只記文字，不連庫存</option></select><input type="number" step="any" min="0" data-mq="${i}" value="${esc(m.qty)}"><button type="button" class="btn sm" data-mr="${i}">移除</button></div>
+        <input type="search" data-ms="${i}" placeholder="搜尋庫存…" style="width:100%;margin-top:3px"><div class="pick" data-mp="${i}" hidden></div>
+        ${m.free?`<label class="fld">單位成本（NT$）<input type="number" data-mc="${i}" value="${esc(m.cost)}"></label>`:''}</div>`}).join('')}
+      <label class="fld">備註<input type="text" data-f="note" value="${esc(j.note)}"></label>
+      <div style="font-size:.85rem;margin:6px 0">材料成本約 ${esc(jn(cost))}${unk?`（${unk} 項沒成本）`:''}｜利潤 <b>${esc(jn((Number(j.price)||0)-cost))}</b>｜${eff?'會扣庫存':'<span style="color:var(--mute)">不扣庫存'+(deduct&&(unmatched||j.mats.some(m=>m.free))?'（有材料沒對到庫存）':'')+'</span>'}</div>
+      <p class="err" data-e="${k}"></p>
+      <div class="acts"><button type="button" class="btn pri" data-save="${k}"${j.done?' disabled':''}>${j.done?'已入帳':'入帳'}</button><button type="button" class="btn" data-del="${k}">略過</button></div></div>`}).join('')
+      +(jobs.length>1?`<div class="acts"><button type="button" class="btn pri" id="qall" style="flex:1;min-height:44px">全部入帳</button></div>`:'');
+  };
+  const save=async k=>{
+    const j=jobs[k],er=dlg.querySelector(`[data-e="${k}"]`);er.textContent='';
+    if(j.done)return true;
+    if(!j.price&&j.price!==0){er.textContent='請填收費';return false}
+    const types=j.types.length?j.types:['複製鑰匙'];
+    const unmatched=j.mats.filter(m=>!m.itemId&&!m.free);
+    if(unmatched.length){er.textContent='還有材料沒選品項：「'+unmatched[0].txt+'」（可選「只記文字」）';return false}
+    const deduct=$('#qd').checked&&!j.mats.some(m=>m.free);
+    const base={types,model:j.model,year:j.year,ctype:j.ctype,ref:j.ref,price:j.price,pay:j.pay,date:j.date,note:j.note};
+    let job;
+    if(deduct)job=Object.assign(base,{mats:j.mats.filter(m=>m.itemId).map(m=>({itemId:m.itemId,qty:Number(m.qty)}))});
+    else job=Object.assign(base,{history:true,key:'q'+Date.now().toString(36)+k,hmats:j.mats.map(m=>{const it=S.items.find(x=>x.id===m.itemId);return{name:m.free?m.txt:it.name,qty:Number(m.qty)||1,unit:it?it.unit:'',cost:m.free?(Number(m.cost)||0):(it&&it.cost||0)}})});
+    let d;try{d=await api({mat:'jobSave',job})}catch(x){d={ok:false,error:'連線失敗（先別重按，請到「工作」分頁確認有沒有記上）'}}
+    if(!d.ok){er.textContent=d.error==='pin'?'登入已失效，請重新登入':d.error;return false}
+    j.done=true;return true;
+  };
+  dlg.onclick=async e=>{
+    const t=e.target;
+    if(t.id==='qgo'){jobs=parseQuick($('#qt').value);if(!jobs.length){toast('沒有可解析的內容');return}draw();return}
+    if(t.dataset.save!=null){const k=Number(t.dataset.save);t.disabled=true;if(await save(k)){toast('已入帳');await load(false);S.tab='jobs'}else t.disabled=false;draw();return}
+    if(t.dataset.del!=null){jobs.splice(Number(t.dataset.del),1);draw();return}
+    if(t.dataset.mr!=null){const c=t.closest('.card-q');jobs[Number(c.dataset.k)].mats.splice(Number(t.dataset.mr),1);draw();return}
+    if(t.id==='qall'){t.disabled=true;let n=0;for(let k=0;k<jobs.length;k++){if(!jobs[k].done&&await save(k))n++}toast('已入帳 '+n+' 筆');await load(false);draw();return}
+    const pb=t.closest('[data-pid]');if(pb){const c=t.closest('.card-q'),j=jobs[Number(c.dataset.k)],mi=Number(pb.dataset.pm);const m=j.mats[mi];m.itemId=pb.dataset.pid;m.free=false;if(!m.cands.includes(m.itemId))m.cands.unshift(m.itemId);aliasSet(mkey(m.txt),m.itemId);draw()}
+  };
+  dlg.oninput=dlg.onchange=e=>{
+    const t=e.target;if(t.id==='qd'){draw();return}
+    const c=t.closest('.card-q');if(!c)return;const j=jobs[Number(c.dataset.k)];
+    if(t.dataset.f){const f=t.dataset.f;if(f==='types')j.types=t.value.split(/[、,]/).map(s=>s.trim()).filter(Boolean);else j[f]=t.value;if(e.type==='change'||f==='price')draw();return}
+    if(t.dataset.mq!=null){j.mats[Number(t.dataset.mq)].qty=t.value;if(e.type==='change')draw();return}
+    if(t.dataset.mc!=null){j.mats[Number(t.dataset.mc)].cost=t.value;if(e.type==='change')draw();return}
+    if(t.dataset.mi!=null&&e.type==='change'){const m=j.mats[Number(t.dataset.mi)];if(t.value==='__free'){m.free=true;m.itemId=''}else if(t.value){m.itemId=t.value;m.free=false;aliasSet(mkey(m.txt),t.value)}draw();return}
+    if(t.dataset.ms!=null){const i=Number(t.dataset.ms),q=t.value.trim().toLowerCase(),box=c.querySelector(`[data-mp="${i}"]`);
+      if(!q){box.hidden=true;return}
+      const res=S.items.filter(x=>q.split(/\s+/).every(w=>(x._h||(x._h=hay(x))).includes(w))).slice(0,8);
+      box.hidden=false;box.innerHTML=res.length?res.map(x=>`<button type="button" data-pid="${esc(x.id)}" data-pm="${i}"><span>${esc(x.name)}</span><span style="color:var(--mute)">${x.stock==null?'未盤點':'庫存 '+esc(x.stock)}</span></button>`).join(''):'<div style="padding:9px 11px;color:var(--mute)">找不到</div>'}
+  };
+}
+$('#bQuick').onclick=quickEntry;
+
 
 /* ---------- 匯出 ---------- */
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
