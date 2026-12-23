@@ -485,12 +485,16 @@ function openJob(id){
   dlg.querySelectorAll('[data-pay]').forEach(b=>b.onclick=()=>call({mat:'jobPay',id:j.id,pay:b.dataset.pay},'已更新付款'));
   const v=$('#jvoid');if(v)v.onclick=()=>{if(v.dataset.sure)call({mat:'jobVoid',id:j.id},'已作廢，材料已加回庫存');else{v.dataset.sure=1;v.textContent='確定作廢？再按一次（材料會加回庫存）'}};
 }
+function showJobMonth(d){S.lastDate=d;S.jmonth=d.slice(0,7);S.jtype='全部';S.q='';$('#q').value=''}
 function newJob(){
   const st={types:new Set(),ctype:'',pay:'現金',mats:[]},jkey='n'+Date.now().toString(36);
   const allT=[...JTYPES,...new Set(S.jobs.flatMap(j=>j.types).filter(t=>!JTYPES.includes(t)))];
   const allC=[...CTYPES,...new Set(S.jobs.map(j=>j.ctype).filter(c=>c&&!CTYPES.includes(c)))];
   const models=[...new Set(S.jobs.map(j=>j.model).filter(Boolean))];
   const today=new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
+  /* 正在看舊月份＝補記：沿用上一筆日期，沒有就留空必填，避免誤記成今天 */
+  const past=S.tab==='jobs'&&S.jmonth!=='all'&&S.jmonth!==today.slice(0,7);
+  const dday=!past?today:(S.lastDate||'').startsWith(S.jmonth)?S.lastDate:'';
   openDlg(`<div class="dh"><h2>記一筆工作</h2><button class="btn sm" data-close>取消</button></div><div class="db"><form id="jf">
   <div class="sec">工作類型（可多選）</div><div class="opts" id="jT"></div>
   <div class="row"><input type="text" id="jTnew" placeholder="其他類型…" maxlength="20"><button class="btn" type="button" id="jTadd">加入</button></div>
@@ -500,7 +504,7 @@ function newJob(){
   <div class="sec">客人類型</div><div class="opts" id="jC"></div>
   <label class="fld" id="jRefw" hidden>介紹人（誰介紹的）<input name="ref" type="text" maxlength="30"></label>
   <div class="two"><label class="fld">收費（NT$）<input name="price" type="number" inputmode="numeric" min="0" step="any" required></label>
-  <label class="fld">日期<input name="date" type="date" value="${today}"></label></div>
+  <label class="fld">日期<input name="date" type="date" value="${dday}" required></label></div>
   <div class="sec">付款方式</div><div class="opts" id="jP"></div>
   <div class="sec">用到的材料（沒有就不用填，可加好幾種）</div>
   <label style="display:flex;gap:8px;align-items:center;margin:4px 0 8px;font-size:.9rem"><input type="checkbox" id="jded" checked style="width:auto"> 扣庫存（補記舊單請取消）</label><div id="jM"></div>
@@ -552,7 +556,7 @@ function newJob(){
     else Object.assign(job,{history:true,key:jkey,hmats:st.mats.map(m=>({name:m.name,qty:Number(m.qty),unit:m.unit||'',cost:m.cost||0}))});
     let d;try{d=await api({mat:'jobSave',job})}catch(x){d={ok:false,error:'連線失敗'}}
     if(!d.ok){$('#jerr').textContent=d.error==='pin'?'登入已失效，請重新登入':d.error;b.disabled=false;return}
-    dlg.close();toast((deduct?'已記錄':'已記錄，未扣庫存')+(d.unknownCost?`（${d.unknownCost} 項材料沒成本，利潤可能偏高）`:''));S.tab='jobs';await load(false);
+    dlg.close();showJobMonth(job.date);toast('已記在 '+job.date.replace(/-/g,'/')+(deduct?'':'，未扣庫存')+(d.unknownCost?`（${d.unknownCost} 項材料沒成本，利潤可能偏高）`:''));S.tab='jobs';await load(false);
   };
   draw();
 }
@@ -660,7 +664,7 @@ function quickEntry(){
     else job=Object.assign(base,{history:true,key:'q'+Date.now().toString(36)+k,hmats:j.mats.map(m=>{const it=S.items.find(x=>x.id===m.itemId);return{name:m.free?m.txt:it.name,qty:Number(m.qty)||1,unit:it?it.unit:'',cost:m.free?(Number(m.cost)||0):(it&&it.cost||0)}})});
     let d;try{d=await api({mat:'jobSave',job})}catch(x){d={ok:false,error:'連線失敗（先別重按，請到「工作」分頁確認有沒有記上）'}}
     if(!d.ok){j.err=d.error==='pin'?'登入已失效，請重新登入':d.error;return false}
-    j.done=true;j.doneMsg=`${j.date} ${j.model||''} 收 ${jn(Number(j.price))}｜成本 ${jn(j.cost||0)}｜利潤 ${jn((Number(j.price)||0)-(j.cost||0))}｜${deduct?'已扣庫存':'未扣庫存'}`;return true;
+    showJobMonth(j.date);j.done=true;j.doneMsg=`${j.date} ${j.model||''} 收 ${jn(Number(j.price))}｜成本 ${jn(j.cost||0)}｜利潤 ${jn((Number(j.price)||0)-(j.cost||0))}｜${deduct?'已扣庫存':'未扣庫存'}`;return true;
   };
   dlg.onclick=async e=>{
     const t=e.target;
