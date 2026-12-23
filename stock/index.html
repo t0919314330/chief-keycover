@@ -153,7 +153,7 @@ function clearPin(){pin='';try{sessionStorage.removeItem('mpin')}catch(e){}try{l
 try{pin=sessionStorage.getItem('mpin')||''}catch(e){}
 if(!pin)try{const r=JSON.parse(localStorage.getItem('mpinr')||'null');if(r&&r.p&&r.x>Date.now())pin=r.p;else if(r)localStorage.removeItem('mpinr')}catch(e){}
 const S={items:[],moves:[],jobs:[],rate:5,tab:'all',brand:'全部',q:'',sort:'name',jmonth:new Date().toISOString().slice(0,7),jtype:'全部'};
-const JTYPES=['複製鑰匙','鑰匙全丟','方向盤鎖維修','鎖頭維修','防盜電腦維修','引擎電腦維修'];
+const JTYPES=['智能鑰匙複製','智能鑰匙全丟','智能鑰匙維修','遙控鑰匙複製','遙控鑰匙全丟','遙控鑰匙維修','機械鑰匙複製','機械鑰匙全丟','複製鑰匙','鑰匙全丟','方向盤鎖維修','鎖頭維修','防盜電腦維修','引擎電腦維修'];
 const CTYPES=['車行','保養廠','當舖','一般客','介紹'];
 const PAYS=['現金','轉帳','未收款'];
 const KIND={opening:'期初',in:'進貨',out:'使用',count:'盤點',history:'歷史',delete:'刪除'};
@@ -600,6 +600,9 @@ function parseQuick(text){
     if(/未收款|欠款/.test(line))j.pay='未收款';else if(/轉帳|转账/.test(line))j.pay='轉帳';
     QT.forEach(([re,t])=>{if(re.test(line)&&!j.types.includes(t))j.types.push(t)});
     if(/無樣|全丟/.test(line)&&j.types.includes('複製鑰匙'))j.types=j.types.filter(t=>t!=='複製鑰匙');
+    /* 有寫明智能／遙控／機械＋動作 → 用細分類型，取代籠統的複製／全丟 */
+    const kt=[...line.matchAll(/(智能|遙控|機械)(?:鑰匙)?\s*(複製|複制|全丟|全丢|無樣|維修)/g)].map(x=>x[1]+'鑰匙'+({複制:'複製',全丢:'全丟',無樣:'全丟'}[x[2]]||x[2])).filter(t=>JTYPES.includes(t));
+    if(kt.length)j.types=[...new Set([...kt,...j.types.filter(t=>t!=='複製鑰匙'&&t!=='鑰匙全丟')])];
     if(!j.types.length)j.types=['複製鑰匙'];
     for(const [c,re] of QC)if(re.test(full)){j.ctype=c;if(c==='介紹'&&/師傅/.test(full))j.ref='師傅';break}
     const first=line.trim().split(/\s+/)[0]||'';j.model=first;
