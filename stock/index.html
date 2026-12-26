@@ -342,7 +342,7 @@ function openDetail(id){
   <dt>頻率</dt><dd>${esc(i.freq)||'—'}</dd><dt>晶片</dt><dd>${esc(i.chip)||'—'}</dd><dt>來源</dt><dd>${esc(i.source)||'—'}</dd><dt>位置</dt><dd>${esc(i.loc)||'—'}</dd>
   <dt>單位成本</dt><dd>${esc(nt(i.cost))}</dd><dt>庫存價值</dt><dd>${i.stock!=null&&i.cost!=null?esc(nt(i.stock*i.cost)):'—'}</dd>
   <dt>最後盤點</dt><dd>${i.counted?esc(fmtDate(i.counted)):'尚無實際盤點紀錄'}</dd></dl>
-  <div class="acts"><button class="btn pri" data-mv="in">進貨</button><button class="btn" data-mv="out">使用</button><button class="btn" data-mv="count">盤點</button><button class="btn" data-edit>編輯</button><button class="btn" id="idel">刪除</button></div><p class="err" id="derr" role="alert"></p>
+  <div class="acts"><button class="btn pri" data-mv="in">進貨／補價錢</button><button class="btn" data-mv="out">使用</button><button class="btn" data-mv="count">盤點</button><button class="btn" data-edit>編輯</button><button class="btn" id="idel">刪除</button></div><p class="err" id="derr" role="alert"></p>
   ${batchHtml(i)}
   ${fit?`<h3 style="font-size:.9rem;margin:14px 0 4px">適配車型</h3>${fit}`:''}
   ${dropNick(i.notes)?`<h3 style="font-size:.9rem;margin:14px 0 4px">備註</h3><pre class="nt">${esc(dropNick(i.notes))}</pre>`:''}
@@ -381,21 +381,27 @@ function openMove(i,kind){
   const cur=localStorage.getItem('mrate')||S.rate;
   openDlg(`<div class="dh"><h2>${label}｜${esc(i.name)}</h2><button class="btn sm" data-close>取消</button></div><div class="db"><form id="mf">
   <p style="margin:4px 0;color:var(--mute);font-size:.85rem">目前庫存：${i.stock==null?'尚未盤點':esc(i.stock)+' '+esc(i.unit)}</p>
+  ${kind==='in'?`<div class="opts" id="mway" style="margin:8px 0"><button type="button" class="opt" data-way="past" aria-pressed="true">以前買的（只記價錢）</button><button type="button" class="opt" data-way="new" aria-pressed="false">剛進的貨（庫存要加）</button></div><p class="sum" id="mwhy"></p>`:''}
   <div class="fld">${kind==='count'?'實際點到的數量':'數量'}（可按 −／＋，或直接輸入）${stepHtml(kind==='count'?0:0.0001)}</div>
   ${kind==='in'?`<div class="two"><label class="fld">單價（可留空）<input name="uc" type="number" inputmode="decimal" step="any" min="0"></label>
   <label class="fld">幣別<select name="cur"><option value="CNY">人民幣 CNY</option><option value="NT">新台幣 NT$</option></select></label></div>
   <label class="fld">匯率（CNY→NT$）<input name="rate" type="number" inputmode="decimal" step="any" min="0" value="${esc(cur)}"></label>
   <label style="display:flex;gap:8px;align-items:center;margin:10px 0 4px;font-size:.9rem"><input type="checkbox" name="promo" style="width:auto"> 活動時買的（單獨記一批，用完才換下一批的價錢）</label>
-  <label style="display:flex;gap:8px;align-items:center;margin:4px 0;font-size:.9rem"><input type="checkbox" name="past" id="mpast" style="width:auto"> 以前買的，庫存已經算在裡面（只記價錢，不增加庫存）</label>
-  <label class="fld" id="mdatew" hidden>購買日期（不記得可留空）<input name="bdate" type="date"></label>`:''}
+  <label class="fld" id="mdatew">購買日期（不記得可留空）<input name="bdate" type="date"></label>`:''}
   <label class="fld">備註（例：案件、車牌、訂單尾碼）<input name="note" type="text" maxlength="300"></label>
   <p class="err" id="merr" role="alert"></p>
   <div class="acts"><button class="btn pri" id="msub">確認${label}</button></div></form></div>`);
   wireStep($('#mf'),kind==='count'?i.stock:0,kind==='count'?0:0.0001);
-  if($('#mpast'))$('#mpast').onchange=()=>{$('#mdatew').hidden=!$('#mpast').checked;$('#msub').textContent=$('#mpast').checked?'只記這批的價錢':'確認進貨'};
+  /* 進貨預設是「以前買的」：只記價錢；真的有新貨才切到「剛進的貨」 */
+  let way='past';const setWay=w=>{const q=$('#mf').querySelector('input[name=qty]');if(w!==way&&w==='new')q.value='';way=w;
+    if(w==='past'&&!q.value&&i.stock>0)q.value=i.stock;
+    $('#mway').querySelectorAll('[data-way]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.way===w)));
+    $('#mdatew').hidden=w!=='past';$('#msub').textContent=w==='past'?'只記價錢':'確認進貨，庫存增加';
+    $('#mwhy').textContent=w==='past'?`庫存不會變，還是 ${i.stock==null?'未盤點':i.stock+' '+i.unit}。數量填當時買了幾個。`:'庫存會加上這次的數量。'};
+  if(kind==='in'){$('#mway').onclick=e=>{const b=e.target.closest('[data-way]');if(b)setWay(b.dataset.way)};setWay('past')}
   $('#mf').onsubmit=async e=>{
     e.preventDefault();const f=new FormData(e.target),b=$('#msub');b.disabled=true;$('#merr').textContent='';
-    const promo=!!f.get('promo'),past=!!f.get('past'),had=batchesOf(i),useB=kind==='in'&&(promo||past||had.length>0);
+    const promo=!!f.get('promo'),past=kind==='in'&&way==='past',had=batchesOf(i),useB=kind==='in'&&(promo||past||had.length>0);
     let nb=null;
     if(useB){
       const uc=f.get('uc'),cny=f.get('cur')==='CNY',rt=Number(f.get('rate'));
@@ -415,7 +421,7 @@ function openMove(i,kind){
     let d;try{d=await api(body)}catch(x){d={ok:false,error:'連線失敗'}}
     if(!d.ok){$('#merr').textContent=d.error==='pin'?'登入已失效，請重新登入':d.error;b.disabled=false;return}
     if(useB){await load(false);const it=S.items.find(x=>x.id===i.id);const d2=it?await putBatch(it):{ok:false};
-      if(!d2.ok){$('#merr').textContent='庫存已經加了，但這批的價錢沒記到。不要再按一次；請到這個品項按「進貨」，勾「以前買的」補記價錢';return}}
+      if(!d2.ok){$('#merr').textContent='庫存已經加了，但這批的價錢沒記到。不要再按一次；請到這個品項按「進貨／補價錢」，選「以前買的」補記價錢';return}}
     dlg.close();toast(label+'完成');await load(false);
   };
 }
