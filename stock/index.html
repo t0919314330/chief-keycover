@@ -152,8 +152,10 @@ function savePin(remember){try{sessionStorage.setItem('mpin',pin)}catch(e){}
 function clearPin(){pin='';try{sessionStorage.removeItem('mpin')}catch(e){}try{localStorage.removeItem('mpinr')}catch(e){}}
 try{pin=sessionStorage.getItem('mpin')||''}catch(e){}
 if(!pin)try{const r=JSON.parse(localStorage.getItem('mpinr')||'null');if(r&&r.p&&r.x>Date.now())pin=r.p;else if(r)localStorage.removeItem('mpinr')}catch(e){}
-const S={items:[],moves:[],jobs:[],rate:5,tab:'all',brand:'全部',q:'',sort:'name',jmonth:new Date().toISOString().slice(0,7),jtype:'全部'};
-const JTYPES=['智能鑰匙複製','智能鑰匙全丟','智能鑰匙維修','遙控鑰匙複製','遙控鑰匙全丟','遙控鑰匙維修','機械鑰匙複製','機械鑰匙全丟','複製鑰匙','鑰匙全丟','方向盤鎖維修','鎖頭維修','防盜電腦維修','引擎電腦維修'];
+/* 用當地日期：toISOString 是格林威治時間，台灣早上 8 點前會差一天 */
+function localDay(){return new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10)}
+const S={items:[],moves:[],jobs:[],rate:5,tab:'all',brand:'全部',q:'',sort:'name',jmonth:localDay().slice(0,7),jtype:'全部'};
+const JTYPES=['智能鑰匙複製','智能鑰匙全丟','智能鑰匙維修','遙控鑰匙複製','遙控鑰匙全丟','遙控鑰匙維修','機械鑰匙複製','機械鑰匙全丟','更換鑰匙外殼','更換充電電池','晶片無樣','複製鑰匙','鑰匙全丟','方向盤鎖維修','鎖頭維修','防盜電腦維修','引擎電腦維修'];
 const CTYPES=['車行','保養廠','當舖','同行','一般客','介紹'];
 const PAYS=['現金','轉帳','未收款'];
 const KIND={opening:'期初',in:'進貨',out:'使用',count:'盤點',history:'歷史',delete:'刪除'};
@@ -187,9 +189,79 @@ async function load(fromLogin){
     if(fromLogin||d.error==='pin'||d.error==='locked'){clearPin();showLogin(m)}else toast(m);
     return false;
   }
-  S.items=d.items||[];S.moves=d.movements||[];S.jobs=(d.jobs||[]).map(addCustom);S.rate=d.rate||5;
+  S.items=d.items||[];S.moves=d.movements||[];S.jobs=(d.jobs||[]).map(addCustom).map(j=>Object.assign(j,{model:canonCar(j.model)}));S._sq=null;S.rate=d.rate||5;
   $('#login').hidden=true;$('#app').hidden=false;render();return true;
 }
+
+/* ---------- 搜尋：中英文車廠互通、不管順序與空格 ---------- */
+const SYN=[['豐田','toyota'],['凌志','雷克薩斯','lexus'],['本田','honda'],['日產','裕隆','尼桑','nissan'],['三菱','mitsubishi'],['賓士','奔馳','mercedes','benz'],['寶馬','bmw'],['奧迪','audi'],['福斯','大眾','volkswagen','vw'],['馬自達','mazda'],['鈴木','suzuki'],['速霸陸','subaru'],['福特','ford'],['現代','hyundai'],['起亞','kia'],['富豪','volvo'],['保時捷','porsche'],['捷豹','積架','jaguar'],['路虎','landrover'],['瑪莎拉蒂','maserati'],['法拉利','ferrari'],['英菲尼迪','極致','infiniti'],
+  ['馬三','馬3','mazda3'],['馬五','馬5','mazda5'],['馬六','馬6','mazda6'],['土桑','tucson'],['奧德賽','odyssey'],['雨燕','swift'],['維特拉','vitara'],['佛克斯','福克斯','focus'],['得利卡','delica'],['摺疊','折疊'],['三鍵','三健','三建','3鍵'],['兩鍵','二鍵','2鍵'],['四鍵','四健','4鍵'],['五鍵','5鍵'],['有線','有限'],['外殼','換殼','殼子']];
+const SYNF=SYN.flatMap((g,k)=>g.map(w=>[w,k])).sort((a,b)=>b[0].length-a[0].length);
+const flat=x=>hw(x).toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g,'');
+const nickOf=i=>{const m=String(i.notes||'').match(/小名[:：]([^\n]+)/);return m?m[1].split(/[、,，]/).map(x=>x.trim()).filter(Boolean):[]};
+function stoks(q){
+  let x=hw(q).toLowerCase();const out=[];
+  for(const [w,k] of SYNF){const re=/^[a-z0-9]+$/.test(w)?new RegExp('(?<![a-z0-9])'+w+'(?![a-z0-9])','g'):new RegExp(w,'g');if(re.test(x)){out.push({any:SYN[k]});x=x.replace(re,' ')}}
+  (x.match(/[a-z0-9]+|[\u4e00-\u9fff]+/g)||[]).forEach(t=>out.push({t}));return out;
+}
+function searchItems(q){
+  const tk=stoks(q),fq=flat(q);if(!tk.length)return{list:[],full:true};
+  const use=useCount();
+  const sc=S.items.map(i=>{
+    const nm=i._n||(i._n=flat(i.name+' '+nickOf(i).join(' '))),h=i._f||(i._f=flat(hay(i)));let pts=0,hit=0;
+    for(const t of tk){const has=x=>t.any?t.any.some(w=>x.includes(w)):x.includes(t.t);
+      if(has(nm)){hit++;pts+=4}else if(has(h)){hit++;pts+=2}
+      else if(t.t&&/[\u4e00-\u9fff]/.test(t.t)&&t.t.length>2&&[...t.t].every(c=>nm.includes(c))){hit++;pts+=1}}
+    if(nickOf(i).some(n=>flat(n)===fq)){hit=tk.length;pts+=100}
+    return{i,hit,pts:pts+Math.min(3,(use.get(i.id)||0)/3)+(i.stock>0?.5:0)};
+  }).filter(x=>x.hit);
+  const by=(a,b)=>b.pts-a.pts||a.i.name.length-b.i.name.length;
+  const full=sc.filter(x=>x.hit===tk.length).sort(by);
+  if(full.length)return{list:full.map(x=>x.i),full:true};
+  return{list:sc.filter(x=>x.hit/tk.length>=.5).sort((a,b)=>b.hit-a.hit||by(a,b)).slice(0,6).map(x=>x.i),full:false};
+}
+/* 帳上用過的材料 → 對回庫存品項（名稱相同，或搜尋只剩唯一一個） */
+function resolveMat(m){
+  if(m.itemId)return S.items.find(i=>i.id===m.itemId)||null;
+  const c=S._rm||(S._rm=new Map());if(S._rmi!==S.items){c.clear();S._rmi=S.items}
+  if(!c.has(m.name))c.set(m.name,S.items.find(i=>i.name===m.name)||null);
+  return c.get(m.name);
+}
+function useCount(){
+  if(S._uc&&S._ucj===S.jobs)return S._uc;const m=new Map();S._ucj=S.jobs;S._uc=m;
+  S.jobs.forEach(j=>{if(j.status!=='作廢')j.mats.forEach(x=>{const i=resolveMat(x);if(i)m.set(i.id,(m.get(i.id)||0)+Number(x.qty||0))})});return m;
+}
+const topItems=n=>{const u=useCount();return S.items.filter(i=>u.get(i.id)).sort((a,b)=>u.get(b.id)-u.get(a.id)).slice(0,n)};
+function carMats(model){
+  const k=carKey(model);if(!k)return[];const seen=new Set(),out=[];
+  S.jobs.filter(j=>j.status!=='作廢'&&j.mats.length&&carKey(j.model)===k).sort((a,b)=>b.date.localeCompare(a.date)).forEach(j=>j.mats.forEach(m=>{
+    let i=resolveMat(m);if(!i&&!m.itemId){const r=searchItems(m.name);if(r.full&&r.list.length===1)i=r.list[0]}
+    if(i&&!seen.has(i.id)){seen.add(i.id);out.push({i,date:j.date})}}));
+  return out.slice(0,6);
+}
+/* ---------- 車型統一寫法（試算表原文不動，只統一顯示與新存的） ---------- */
+const CB=[['Toyota','toyota','豐田'],['Lexus','lexus','凌志'],['Honda','honda','本田'],['Nissan','nissan','日產'],['Mitsubishi','mitsubishi','三菱'],['Benz','mercedes-benz','mercedes','benz','賓士'],['BMW','bmw','寶馬'],['MINI','mini'],['Audi','audi','奧迪'],['VW','volkswagen','vw','福斯'],['Mazda','mazda','馬自達'],['Suzuki','suzuki','鈴木'],['Subaru','subaru','速霸陸'],['Ford','ford','福特'],['Hyundai','hyundai','hyudai','現代'],['KIA','kia','起亞'],['Volvo','volvo','富豪'],['Porsche','porsche','保時捷'],['Skoda','skoda','sokda'],['Infiniti','infiniti'],['Peugeot','peugeot','pejore','寶獅'],['Jaguar','jaguar'],['Land Rover','land rover','路虎'],['Luxgen','luxgen','納智捷']];
+const CM={Toyota:'Camry Altis Vios Yaris Wish RAV4 Alphard Granvia Sienna Sienta Innova FJ Previa Prius Auris Hilux Corolla',Lexus:'ES GS NX RX LM LS CT UX IS350 IS250',Honda:'CRV Accord Civic City Fit HRV Odyssey',Nissan:'Livina Tiida Sentra Serena GTR Kicks Juke March Teana',Mitsubishi:'Fortis Savrin Zinger Veryca Outlander Lancer Delica',Benz:'SLK GLE GLK CLS GLC',Ford:'Focus Kuga Fiesta Mondeo',VW:'Golf Tiguan Vento Caddy Passat Polo Touran T4 T5 T-Roc',Suzuki:'Swift Vitara Jimny',KIA:'Sportage Stonic Picanto',Hyundai:'IX35 Tucson Elantra',Porsche:'Macan Cayenne',Subaru:'Forester Impreza XV',Skoda:'Kamiq Octavia'};
+const CMM=new Map();Object.entries(CM).forEach(([b,l])=>l.split(' ').forEach(m=>CMM.set(m.toLowerCase(),[b,m])));
+CMM.set('tucsom',['Hyundai','Tucson']);CMM.set('cr-v',['Honda','CRV']);
+function canonCar(x){
+  const raw=String(x||'').trim();if(!raw)return'';let t=hw(raw).replace(/\s+/g,' ').trim();
+  let brand='';
+  for(const [b,...al] of CB){const a=al.find(w=>/[a-z]/.test(w)?new RegExp('^'+w+'(?![a-z])','i').test(t):t.startsWith(w));if(a){brand=b;t=t.slice(a.length).trim();break}}
+  t=t.replace(/^sentra(\d+)/i,'Sentra $1').replace(/town ?ace/i,'Town Ace').replace(/colt ?plus/i,'Colt Plus');
+  if(brand==='Mazda'&&/^\d/.test(t))return('Mazda'+t).trim();
+  const w=t?t.split(' '):[];
+  w.forEach((v,k)=>{const l=v.toLowerCase(),m=CMM.get(l);
+    if(m&&(!brand||brand===m[0])){if(!brand&&k===0)brand=m[0];if(brand===m[0])w[k]=m[1]}
+    else if(/^[wvx]\d{3}$/i.test(v)){if(!brand&&k===0)brand='Benz';w[k]=v.toUpperCase()}
+    else if(/^[efg]\d{2}$/i.test(v)){if(!brand&&k===0)brand='BMW';w[k]=v.toUpperCase()}});
+  t=w.join(' ');
+  if(!brand&&/^Town Ace/.test(t))brand='Toyota';if(!brand&&/^Colt Plus/.test(t))brand='Mitsubishi';
+  return [brand,t].filter(Boolean).join(' ')||raw;
+}
+function carKey(x){const c=canonCar(x).toLowerCase();if(!c)return'';const ch=c.match(/\b(?:[wvx]\d{3}|[efg]\d{2})\b/);if(ch)return ch[0];const mz=c.match(/mazda\s?\d/);if(mz)return mz[0].replace(/\s/,'');
+  for(const m of CMM.keys())if(new RegExp('(?<![a-z0-9])'+m+'(?![a-z0-9])').test(c))return CMM.get(m)[1].toLowerCase();
+  return c.includes(' ')?c:''}
 
 /* ---------- 列表 ---------- */
 function hay(i){return[i.name,i.sku,i.part,i.chip,i.freq,i.source,i.brand,i.loc,i.notes,(i.fit||[]).map(f=>[f.brand,f.model,f.chassis,f.system,f.years].join(' ')).join(' ')].join(' ').toLowerCase()}
@@ -197,8 +269,9 @@ function matches(i){
   if(S.brand!=='全部'&&i.brand!==S.brand)return false;
   if(S.tab==='low'&&!isLow(i))return false;
   if(S.tab==='count'&&!needCount(i))return false;
-  const q=S.q.trim().toLowerCase();if(!q)return true;
-  const h=i._h||(i._h=hay(i));return q.split(/\s+/).every(t=>h.includes(t));
+  const q=S.q.trim();if(!q)return true;
+  if(!S._sq||S._sq.q!==q||S._sq.items!==S.items)S._sq={q,items:S.items,set:new Set(searchItems(q).list)};
+  return S._sq.set.has(i);
 }
 function sorted(list){
   const a=list.slice();
@@ -262,13 +335,13 @@ function openDetail(id){
   const fit=(i.fit||[]).map(f=>`<div class="fit">${esc([f.brand,f.model,f.chassis,f.system,f.years,f.region].filter(Boolean).join(' · '))} ${f.verified?'✅已核實':'（待確認）'}</div>`).join('');
   openDlg(`<div class="dh"><h2>${esc(i.name)}</h2><button class="btn sm" data-close>關閉</button></div><div class="db">
   <dl class="kv"><dt>現有庫存</dt><dd><b>${i.stock==null?'尚未盤點':esc(i.stock)+' '+esc(i.unit)}</b>${i.min?'（警戒 '+esc(i.min)+'）':''}</dd>
-  <dt>品牌</dt><dd>${esc(i.brand)}</dd><dt>零件料號</dt><dd>${esc(i.part)||'—'}</dd>
+  ${nickOf(i).length?`<dt>小名</dt><dd>${esc(nickOf(i).join('、'))}</dd>`:''}<dt>品牌</dt><dd>${esc(i.brand)}</dd><dt>零件料號</dt><dd>${esc(i.part)||'—'}</dd>
   <dt>頻率</dt><dd>${esc(i.freq)||'—'}</dd><dt>晶片</dt><dd>${esc(i.chip)||'—'}</dd><dt>來源</dt><dd>${esc(i.source)||'—'}</dd><dt>位置</dt><dd>${esc(i.loc)||'—'}</dd>
   <dt>單位成本</dt><dd>${esc(nt(i.cost))}</dd><dt>庫存價值</dt><dd>${i.stock!=null&&i.cost!=null?esc(nt(i.stock*i.cost)):'—'}</dd>
   <dt>最後盤點</dt><dd>${i.counted?esc(fmtDate(i.counted)):'尚無實際盤點紀錄'}</dd></dl>
   <div class="acts"><button class="btn pri" data-mv="in">進貨</button><button class="btn" data-mv="out">使用</button><button class="btn" data-mv="count">盤點</button><button class="btn" data-edit>編輯</button><button class="btn" id="idel">刪除</button></div><p class="err" id="derr" role="alert"></p>
   ${fit?`<h3 style="font-size:.9rem;margin:14px 0 4px">適配車型</h3>${fit}`:''}
-  ${i.notes?`<h3 style="font-size:.9rem;margin:14px 0 4px">備註</h3><pre class="nt">${esc(i.notes)}</pre>`:''}
+  ${dropNick(i.notes)?`<h3 style="font-size:.9rem;margin:14px 0 4px">備註</h3><pre class="nt">${esc(dropNick(i.notes))}</pre>`:''}
   ${mv.length?`<h3 style="font-size:.9rem;margin:14px 0 4px">最近異動</h3>`+mv.map(m=>`<div class="fit">${esc(fmtDate(m.time))} ${esc(KIND[m.kind]||m.kind)} ${m.delta>0?'+':''}${esc(m.delta)} → 餘 ${esc(m.balance)}</div>`).join(''):''}</div>`);
   dlg.querySelectorAll('[data-mv]').forEach(b=>b.onclick=()=>openMove(i,b.dataset.mv));
   dlg.querySelector('[data-edit]').onclick=()=>openEdit(i);
@@ -317,6 +390,14 @@ function openMove(i,kind){
     dlg.close();toast(label+'完成');await load(false);
   };
 }
+const dropNick=n=>String(n||'').split('\n').filter(l=>!/^\s*小名[:：]/.test(l)).join('\n').trim();
+const withNick=(n,k)=>{const a=[...new Set(String(k||'').split(/[、,，]/).map(x=>x.trim()).filter(Boolean))].join('、');return[a?'小名：'+a:'',dropNick(n)].filter(Boolean).join('\n')};
+async function addNick(i,name){
+  const it={id:i.id};['name','sku','part','chip','freq','source','loc','brand','unit','min','cost'].forEach(k=>it[k]=i[k]==null?'':i[k]);
+  it.notes=withNick(i.notes,[...nickOf(i),name].join('、'));
+  let d;try{d=await api({mat:'save',item:it})}catch(x){d={ok:false}}
+  if(d.ok){i.notes=it.notes;i._n=i._f=i._h=null}return !!d.ok;
+}
 function openEdit(i){
   const isNew=!i;i=i||{name:'',sku:'',part:'',chip:'',freq:'',source:'',loc:'',brand:(S.brand&&S.brand!=='全部'&&S.brand!=='其他')?S.brand:'',unit:'個',min:0,notes:'',cost:null};
   const f=(k,l,t='text')=>`<label class="fld">${l}<input name="${k}" type="${t}" value="${esc(i[k]==null?'':i[k])}"></label>`;
@@ -326,14 +407,15 @@ function openEdit(i){
   <div class="two">${f('loc','存放位置')}${f('unit','單位（隻、個…）')}</div>
   <div class="two">${f('min','警戒數量（低於或等於就提醒）','number')}<label class="fld">單位成本 NT$（進貨時會自動換算平均）<input name="cost" type="number" step="any" min="0" value="${i.cost==null?'':esc(i.cost)}"></label></div>
   ${isNew?'<label class="fld">目前實際數量（不確定就留空，之後再盤點）<input name="stock" type="number" step="any" min="0"></label>':''}
-  <label class="fld">備註<textarea name="notes">${esc(i.notes)}</textarea></label>
+  <label class="fld">小名（你平常怎麼叫它，好幾個用「、」分開）<input name="nick" type="text" maxlength="80" value="${esc(nickOf(i).join('、'))}" placeholder="例：小B、有線"></label>
+  <label class="fld">備註<textarea name="notes">${esc(dropNick(i.notes))}</textarea></label>
   <p class="err" id="eerr" role="alert"></p><div class="acts"><button class="btn pri" id="esub">儲存</button></div></form></div>`);
   $('#bsel').onchange=()=>{const n=$('#bnew');n.hidden=$('#bsel').value!=='__new';if(!n.hidden)n.focus()};
   $('#ef').onsubmit=async e=>{
     e.preventDefault();const fd=new FormData(e.target),b=$('#esub');b.disabled=true;
     const it={};for(const [k,v] of fd.entries())it[k]=v;if(!isNew)it.id=i.id;
     if(it.brandSel==='__new'){it.brand=(it.brandNew||'').trim();if(!it.brand){$('#eerr').textContent='請輸入新品牌名稱';b.disabled=false;return}}else it.brand=it.brandSel;
-    delete it.brandSel;delete it.brandNew;
+    delete it.brandSel;delete it.brandNew;it.notes=withNick(it.notes,it.nick);delete it.nick;
     let d;try{d=await api({mat:'save',item:it})}catch(x){d={ok:false,error:'連線失敗'}}
     if(!d.ok){$('#eerr').textContent=d.error==='pin'?'登入已失效，請重新登入':d.error;b.disabled=false;return}
     dlg.close();toast('已儲存');await load(false);
@@ -453,13 +535,15 @@ function findBite(n){const m=hw(n).match(/齒號\s*[:#]?\s*([A-Za-z0-9][A-Za-z0-
 const discOf=n=>{const d=findDisc(n||'');return d?Number(d.v):0},biteOf=n=>{const b=findBite(n||'');return b?b.v:''};
 /* 自訂材料（跟別人拿的、代工）：名稱〔來源〕。整筆不扣庫存時直接存成材料；
    同一筆還要扣庫存時，後端只收庫存品項，所以自訂的寫在備註「另購：…」，讀取時再併回材料與成本 */
-const CT=/^\s*另購：(.+) x([\d.]+) @([\d.]+)\s*$/;
+const CT=/^\s*(另購|未扣)：(.+) x([\d.]+) @([\d.]+)\s*$/;
 const cleanC=x=>String(x||'').replace(/[；〔〕\n]/g,' ').replace(/\s+/g,' ').trim();
 const fullC=m=>cleanC(m.name)+(cleanC(m.src)?`〔${cleanC(m.src)}〕`:'');
 const splitC=n=>{const m=String(n).match(/^(.*?)〔(.+)〕$/);return m?{name:m[1],src:m[2]}:{name:n,src:''}};
+/* 沒盤點的庫存品項：不扣數量，只記成本 */
+const tokN=m=>`未扣：${m.name.replace(/；/g,' ')} x${Number(m.qty)} @${Number(m.cost)||0}`;
 const tokC=m=>`另購：${fullC(m)} x${Number(m.qty)} @${Number(m.cost)||0}`;
 function addCustom(j){
-  const ex=String(j.note||'').split('；').map(x=>x.match(CT)).filter(Boolean).map(m=>({itemId:'',name:m[1],qty:Number(m[2]),unit:'',cost:Number(m[3])}));
+  const ex=String(j.note||'').split('；').map(x=>x.match(CT)).filter(Boolean).map(m=>({itemId:'',name:m[2],qty:Number(m[3]),unit:'',cost:Number(m[4]),nd:m[1]==='未扣'}));
   if(!ex.length)return j;const c=ex.reduce((a,m)=>a+m.qty*m.cost,0);
   return Object.assign({},j,{mats:[...j.mats,...ex],matCost:(Number(j.matCost)||0)+c,profit:(Number(j.profit)||0)-c});
 }
@@ -479,9 +563,10 @@ function packNote(note,disc,bite){
   }
   return [...head,n].filter(Boolean).join('；');
 }
+function jobHit(j,q){if(!q)return true;const h=flat([j.model,j.year,j.ctype,j.ref,j.note,j.types.join(' '),j.mats.map(m=>m.name).join(' ')].join(' '));return h.includes(flat(q))||stoks(q).every(t=>t.any?t.any.some(w=>h.includes(w)):h.includes(t.t))}
 function renderJobs(){
   $('#grid').hidden=true;$('#movs').hidden=false;
-  const months=[...new Set(S.jobs.map(j=>j.date.slice(0,7)).concat([new Date().toISOString().slice(0,7)]))].sort().reverse();
+  const months=[...new Set(S.jobs.map(j=>j.date.slice(0,7)).concat([localDay().slice(0,7)]))].sort().reverse();
   const q=S.q.trim().toLowerCase();
   let inMonth=S.jobs.filter(j=>S.jmonth==='all'||j.date.slice(0,7)===S.jmonth);
   const okJobs=inMonth.filter(j=>j.status!=='作廢');
@@ -490,7 +575,7 @@ function renderJobs(){
   $('#stats').innerHTML=[[okJobs.length,'件數'],[jn(rev),'營收'],[jn(cost),'材料成本'],[jn(rev-cost),'利潤'],[jn(unpaid),'未收款'],...(disc?[[jn(disc),'已便宜']]:[])].map(([a,b])=>`<div class="stat"><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join('');
   $('#brands').innerHTML=['全部',...Object.keys(tc).sort((a,b)=>tc[b]-tc[a])].map(t=>`<button class="chip" data-jtype="${esc(t)}" aria-pressed="${S.jtype===t}">${esc(t)}${t==='全部'?'':' '+tc[t]}</button>`).join('');
   const nVoid=inMonth.length-okJobs.length;
-  const list=inMonth.filter(j=>(S.showVoid||j.status!=='作廢')&&(S.jtype==='全部'||j.types.includes(S.jtype))&&(!q||[j.model,j.year,j.ctype,j.ref,j.note,j.types.join(' ')].join(' ').toLowerCase().includes(q)));
+  const list=inMonth.filter(j=>(S.showVoid||j.status!=='作廢')&&(S.jtype==='全部'||j.types.includes(S.jtype))&&jobHit(j,q));
   $('#count').innerHTML=`<select id="jm" aria-label="月份" style="width:auto;padding:4px 8px"><option value="all"${S.jmonth==='all'?' selected':''}>全部月份</option>${months.map(m=>`<option value="${m}"${S.jmonth===m?' selected':''}>${m}</option>`).join('')}</select> 　顯示 ${list.length} 筆${nVoid?` 　<button type="button" class="btn sm" id="jsv">${S.showVoid?'隱藏':'顯示'}已作廢（${nVoid}）</button>`:''}`;
   const sv=$('#jsv');if(sv)sv.onclick=()=>{S.showVoid=!S.showVoid;render()};
   $('#jm').onchange=e=>{S.jmonth=e.target.value;render()};
@@ -530,6 +615,8 @@ function refChips(c,cur){
   const show=!cur||all.includes(cur)?all:all.filter(n=>n.toLowerCase().includes(q));
   return show.slice(0,30).map(n=>`<button type="button" class="opt" data-ref="${esc(n)}" aria-pressed="${n===cur}">${esc(n)}</button>`).join('')||(cur?'<span style="color:var(--mute);font-size:.8rem">新名稱，存好後下次就能直接選</span>':'');
 }
+/* 扣庫存預設沿用上次的選擇；一開始是不扣（還在盤點） */
+const dedDef=()=>{try{return localStorage.getItem('mded')==='1'}catch(e){return false}},dedSet=v=>{try{localStorage.setItem('mded',v?'1':'0')}catch(e){}};
 function showJobMonth(d){S.lastDate=d;S.jmonth=d.slice(0,7);S.jtype='全部';S.q='';$('#q').value=''}
 /* old 有值＝編輯：存成新的一筆並把舊的作廢（舊的扣過庫存會先加回） */
 function newJob(old){
@@ -541,9 +628,12 @@ function newJob(old){
   /* 正在看舊月份＝補記：沿用上一筆日期，沒有就留空必填，避免誤記成今天 */
   const past=S.tab==='jobs'&&S.jmonth!=='all'&&S.jmonth!==today.slice(0,7);
   const dday=!past?today:(S.lastDate||'').startsWith(S.jmonth)?S.lastDate:'';
+  const canDed=m=>!!m.itemId&&!m.nd&&m.stock!=null;
   const oldDed=!!old&&!old.id.startsWith('hist-');
   const avail=i=>{if(!i||i.stock==null)return null;return i.stock+(oldDed?old.mats.filter(m=>m.itemId===i.id).reduce((a,m)=>a+Number(m.qty||0),0):0)};
   openDlg(`<div class="dh"><h2>${old?'編輯這筆工作':'記一筆工作'}</h2><button class="btn sm" data-close>取消</button></div><div class="db"><form id="jf">
+  <div class="sec">日期 <span id="jdow" style="font-weight:400;color:var(--mute)"></span></div>
+  <div style="display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center"><button type="button" class="btn" data-dd="-1">‹ 前一天</button><input name="date" type="date" value="${dday}" required aria-label="日期" style="min-width:0"><button type="button" class="btn" data-dd="1">後一天 ›</button></div>
   <div class="sec">工作類型（可多選）</div><div class="opts" id="jT"></div>
   <div class="row"><input type="text" id="jTnew" placeholder="其他類型…" maxlength="20"><button class="btn" type="button" id="jTadd">加入</button></div>
   <div class="two"><label class="fld">車型<input name="model" type="text" list="jmodels" placeholder="例：Toyota Camry" maxlength="40" autocomplete="off"></label>
@@ -551,12 +641,12 @@ function newJob(old){
   <datalist id="jmodels">${models.map(m=>`<option value="${esc(m)}">`).join('')}</datalist>
   <div class="sec">客人類型</div><div class="opts" id="jC"></div>
   <div id="jRefw" hidden><label class="fld"><span id="jRefl"></span><input name="ref" type="text" maxlength="30" placeholder="輸入新名稱，或點下面選" autocomplete="off"></label><div class="opts" id="jRefs" style="margin-top:6px"></div></div>
-  <div class="two"><label class="fld">收費（NT$）<input name="price" type="number" inputmode="numeric" min="0" step="any" required></label>
-  <label class="fld">日期<input name="date" type="date" value="${dday}" required></label></div>
+  <label class="fld">收費（NT$）<input name="price" type="number" inputmode="numeric" min="0" step="any" required></label>
   <div class="sec">付款方式</div><div class="opts" id="jP"></div>
   <div class="sec">用到的材料（沒有就不用填，可加好幾種）</div>
-  <label style="display:flex;gap:8px;align-items:center;margin:4px 0 8px;font-size:.9rem"><input type="checkbox" id="jded" checked style="width:auto"> 扣庫存（補記舊單請取消）</label><div id="jM"></div>
-  <input type="search" id="jq" placeholder="搜尋材料名稱、料號…" autocomplete="off"><div class="pick" id="jpick" hidden></div>
+  <label style="display:flex;gap:8px;align-items:center;margin:4px 0 8px;font-size:.9rem"><input type="checkbox" id="jded"${dedDef()?' checked':''} style="width:auto"> 扣庫存（全部盤點完再勾，會記住你的選擇）</label><div id="jM"></div>
+  <input type="search" id="jq" placeholder="搜尋材料，用平常的叫法就可以" autocomplete="off"><div class="pick" id="jpick" hidden></div>
+  <div id="jquick"></div>
   <button type="button" class="btn" id="jcus" style="width:100%;margin-top:6px">＋ 自訂材料（跟別人拿的、代工）</button>
   <div class="sum" id="jsum"></div>
   <div class="two"><label class="fld">便宜多少（NT$）<input name="disc" type="number" inputmode="numeric" min="0" step="1" placeholder="沒有就不填"></label>
@@ -573,14 +663,21 @@ function newJob(old){
       <div style="display:flex;justify-content:space-between;align-items:center;font-size:.8rem;color:var(--mute)"><span>自訂材料：會算成本，不動庫存</span><button type="button" class="btn sm" data-rm="${k}">移除</button></div>
       <label class="fld">材料或代工名稱<input type="text" data-cn="${k}" maxlength="50" value="${esc(m.name)}" placeholder="例：NX 外殼、代工銑鑰匙" autocomplete="off"></label>
       <label class="fld">跟誰拿／誰代工<input type="text" data-cs="${k}" maxlength="30" value="${esc(m.src||'')}" placeholder="可不填" autocomplete="off"></label>${srcChips(k,m.src)}
-      <div class="two"><label class="fld">數量<input type="number" inputmode="decimal" min="0" step="any" value="${esc(m.qty)}" data-q="${k}"></label><label class="fld">單位成本（NT$）<input type="number" inputmode="decimal" min="0" step="any" data-mcost="${k}" value="${esc(m.cost==null?'':m.cost)}"></label></div></div>`:`<div class="mrow"><span>${esc(m.name)}<br><small style="color:var(--mute)">${m.stock==null?'未盤點':'庫存 '+esc(m.stock)+' '+esc(m.unit)}</small></span><input type="number" inputmode="decimal" min="0" step="any" value="${esc(m.qty)}" data-q="${k}"><button type="button" class="btn sm" data-rm="${k}">移除</button>${old&&!$('#jded').checked?`<label style="grid-column:1/-1;display:flex;gap:8px;align-items:center;font-size:.8rem;color:var(--mute)">單位成本 NT$<input type="number" inputmode="decimal" min="0" step="any" data-mcost="${k}" value="${esc(m.cost==null?'':m.cost)}" style="width:110px;padding:5px 8px"></label>`:''}</div>`).join('');
-    sum();
+      <div class="two"><label class="fld">數量<input type="number" inputmode="decimal" min="0" step="any" value="${esc(m.qty)}" data-q="${k}"></label><label class="fld">單位成本（NT$）<input type="number" inputmode="decimal" min="0" step="any" data-mcost="${k}" value="${esc(m.cost==null?'':m.cost)}"></label></div></div>`:`<div class="mrow"><span>${esc(m.name)}<br><small style="color:var(--mute)">${m.nd||m.stock==null?'未盤點'+($('#jded').checked?'，只算成本不扣數量':''):'庫存 '+esc(m.stock)+' '+esc(m.unit)}</small></span><input type="number" inputmode="decimal" min="0" step="any" value="${esc(m.qty)}" data-q="${k}"><button type="button" class="btn sm" data-rm="${k}">移除</button>${old&&!$('#jded').checked?`<label style="grid-column:1/-1;display:flex;gap:8px;align-items:center;font-size:.8rem;color:var(--mute)">單位成本 NT$<input type="number" inputmode="decimal" min="0" step="any" data-mcost="${k}" value="${esc(m.cost==null?'':m.cost)}" style="width:110px;padding:5px 8px"></label>`:''}</div>`).join('');
+    sum();quick();
+  };
+  const quick=()=>{
+    const has=id=>st.mats.some(m=>m.itemId===id),chip=i=>{const off=$('#jded').checked&&i.stock!=null&&!(avail(i)>0);return `<button type="button" class="opt" data-add="${esc(i.id)}"${off?' disabled':''}>${esc(i.name)}${off?'（沒庫存）':''}</button>`};
+    const car=carMats($('#jf').model.value).filter(x=>!has(x.i.id)),cid=new Set(car.map(x=>x.i.id)),top=topItems(14).filter(i=>!has(i.id)&&!cid.has(i.id)).slice(0,8);
+    $('#jquick').innerHTML=(st.nick?`<div class="sum">剛才打「${esc(st.nick.q)}」找不到。要把它記成「${esc(st.nick.i.name)}」的小名嗎？<br><button type="button" class="btn sm" data-nick="${esc(st.nick.i.id)}" data-nn="${esc(st.nick.q)}" style="margin-top:6px">記住這個叫法</button></div>`:'')
+      +(car.length?`<div class="sec">${esc(canonCar($('#jf').model.value))} 以前用過</div><div class="opts">${car.map(x=>chip(x.i)).join('')}</div>`:'')
+      +(top.length?`<div class="sec">常用材料</div><div class="opts">${top.map(chip).join('')}</div>`:'');
   };
   const drawRef=()=>{$('#jRefs').innerHTML=refChips(st.ctype,$('#jf').ref.value)};
   const sum=()=>{
     const price=Number($('#jf').price.value)||0;let cost=0,unk=0;
     st.mats.forEach(m=>{if(m.cost==null)unk++;cost+=(Number(m.qty)||0)*(m.cost||0)});
-    $('#jsum').innerHTML=`材料成本約 ${esc(jn(cost))}${unk?`（有 ${unk} 項沒成本資料）`:''}｜預估利潤 <b>${esc(jn(price-cost))}</b>${st.mats.length?'｜'+($('#jded').checked&&st.mats.some(m=>m.itemId)?(st.mats.some(m=>!m.itemId)?'庫存品項會扣，自訂的只算成本':'會扣庫存'):'不扣庫存'):''}`;
+    $('#jsum').innerHTML=`材料成本約 ${esc(jn(cost))}${unk?`（有 ${unk} 項沒成本資料）`:''}｜預估利潤 <b>${esc(jn(price-cost))}</b>${st.mats.length?'｜'+($('#jded').checked&&st.mats.some(canDed)?(st.mats.some(m=>!canDed(m))?'有盤點的會扣，其他只算成本':'會扣庫存'):'不扣庫存'):''}`;
   };
   $('#jf').addEventListener('click',e=>{
     const t=e.target.closest('[data-t]');if(t){const v=t.dataset.t;st.types.has(v)?st.types.delete(v):st.types.add(v);draw();return}
@@ -588,25 +685,28 @@ function newJob(old){
     const rf=e.target.closest('[data-ref]');if(rf){const i=$('#jf').ref;i.value=i.value.trim()===rf.dataset.ref?'':rf.dataset.ref;drawRef();return}
     const cs=e.target.closest('[data-csrc]');if(cs){const m=st.mats[Number(cs.dataset.ck)];m.src=(m.src||'').trim()===cs.dataset.csrc?'':cs.dataset.csrc;draw();return}
     const ca=e.target.closest('[data-cadd]');if(ca){addC(ca.dataset.cadd,ca.dataset.ccost);return}
+    const dd=e.target.closest('[data-dd]');if(dd){const f=$('#jf').date,b=f.value||(S.jmonth!=='all'?S.jmonth+'-01':today);const d=new Date(b+'T12:00:00Z');if(f.value)d.setUTCDate(d.getUTCDate()+Number(dd.dataset.dd));f.value=d.toISOString().slice(0,10);dow();return}
+    const nk=e.target.closest('[data-nick]');if(nk){nk.disabled=true;const i=S.items.find(x=>x.id===nk.dataset.nick);addNick(i,nk.dataset.nn).then(ok=>{toast(ok?`記住了，下次打「${nk.dataset.nn}」就找得到`:'沒記成功，請再試一次');st.nick=null;draw()});return}
     const p=e.target.closest('[data-p]');if(p){st.pay=p.dataset.p;draw();return}
     const r=e.target.closest('[data-rm]');if(r){st.mats.splice(Number(r.dataset.rm),1);draw();return}
-    const a=e.target.closest('[data-add]');if(a){const i=S.items.find(x=>x.id===a.dataset.add);if(i&&!st.mats.some(m=>m.itemId===i.id))st.mats.push({itemId:i.id,name:i.name,unit:i.unit,stock:avail(i),cost:i.cost,qty:1});$('#jq').value='';$('#jpick').hidden=true;draw()}
+    const a=e.target.closest('[data-add]');if(a){const i=S.items.find(x=>x.id===a.dataset.add);if(i&&!st.mats.some(m=>m.itemId===i.id))st.mats.push({itemId:i.id,name:i.name,unit:i.unit,stock:avail(i),cost:i.cost,qty:1});if(i&&st.miss&&!searchItems(st.miss).list.slice(0,3).includes(i))st.nick={q:st.miss,i};else if(i)st.nick=null;st.miss='';$('#jq').value='';$('#jquick').hidden=false;$('#jpick').hidden=true;draw()}
   });
-  const addC=(n,cost)=>{const x=splitC(n||'');st.mats.push({itemId:'',name:x.name,src:x.src,unit:'',stock:null,cost:cost?Number(cost):null,qty:1});$('#jq').value='';$('#jpick').hidden=true;draw();const k=st.mats.length-1,el=dlg.querySelector(x.name?`[data-mcost="${k}"]`:`[data-cn="${k}"]`);if(el)el.focus()};
+  const addC=(n,cost)=>{const x=splitC(n||'');st.mats.push({itemId:'',name:x.name,src:x.src,unit:'',stock:null,cost:cost?Number(cost):null,qty:1});$('#jq').value='';$('#jquick').hidden=false;$('#jpick').hidden=true;draw();const k=st.mats.length-1,el=dlg.querySelector(x.name?`[data-mcost="${k}"]`:`[data-cn="${k}"]`);if(el)el.focus()};
   $('#jcus').onclick=()=>addC($('#jq').value.trim());
-  $('#jf').addEventListener('input',e=>{const cd=e.target.dataset;if(cd.cn!=null){st.mats[Number(cd.cn)].name=e.target.value;return}if(cd.cs!=null){st.mats[Number(cd.cs)].src=e.target.value;return}const q=e.target.dataset.q;if(q!=null){st.mats[Number(q)].qty=e.target.value;sum()}else if(e.target.dataset.mcost!=null){const v=e.target.value;st.mats[Number(e.target.dataset.mcost)].cost=v===''?null:Number(v);sum()}else if(e.target.name==='price')sum();else if(e.target.name==='ref')drawRef();else if(e.target.name==='note')syncNote()});
+  $('#jf').addEventListener('input',e=>{const cd=e.target.dataset;if(cd.cn!=null){st.mats[Number(cd.cn)].name=e.target.value;return}if(cd.cs!=null){st.mats[Number(cd.cs)].src=e.target.value;return}const q=e.target.dataset.q;if(q!=null){st.mats[Number(q)].qty=e.target.value;sum()}else if(e.target.dataset.mcost!=null){const v=e.target.value;st.mats[Number(e.target.dataset.mcost)].cost=v===''?null:Number(v);sum()}else if(e.target.name==='price')sum();else if(e.target.name==='ref')drawRef();else if(e.target.name==='note')syncNote();else if(e.target.name==='model')quick();else if(e.target.name==='date')dow()});
+  const dow=()=>{const v=$('#jf').date.value;$('#jdow').textContent=v?`${Number(v.slice(5,7))}/${Number(v.slice(8))}（週${'日一二三四五六'[new Date(v+'T12:00:00Z').getUTCDay()]}）`:'請選日期'};
   /* 直接打在備註也會自動帶到欄位 */
   let ld='',lb='';const syncNote=()=>{const f=$('#jf'),n=f.note.value,d=(findDisc(n)||{}).v||'',b=biteOf(n);if(d!==ld){f.disc.value=d;ld=d}if(b!==lb){f.bite.value=b;lb=b}};
   $('#jTadd').onclick=()=>{const v=$('#jTnew').value.trim();if(v){if(!allT.includes(v))allT.push(v);st.types.add(v);$('#jTnew').value='';draw()}};
   $('#jTnew').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('#jTadd').click()}});
   $('#jq').addEventListener('keydown',e=>{if(e.key==='Enter')e.preventDefault()});
-  $('#jded').onchange=()=>{$('#jerr').textContent='';draw();$('#jq').dispatchEvent(new Event('input'))};
+  $('#jded').onchange=()=>{$('#jerr').textContent='';if(!old)dedSet($('#jded').checked);draw();$('#jq').dispatchEvent(new Event('input'))};
   $('#jq').addEventListener('input',e=>{
-    const q=e.target.value.trim().toLowerCase();const box=$('#jpick');
+    const q=e.target.value.trim().toLowerCase();const box=$('#jpick');$('#jquick').hidden=!!q;
     if(!q){box.hidden=true;return}
-    const res=S.items.filter(i=>q.split(/\s+/).every(t=>(i._h||(i._h=hay(i))).includes(t))).slice(0,8);
-    box.hidden=false;box.innerHTML=res.length?res.map(i=>`<button type="button" data-add="${esc(i.id)}"${$('#jded').checked&&!(avail(i)>0)?' disabled':''}><span>${esc(i.name)}</span><span style="color:var(--mute)">${i.stock==null?'未盤點':'庫存 '+esc(avail(i))}</span></button>`).join(''):'<div style="padding:9px 11px;color:var(--mute)">庫存裡找不到</div>';
-    const raw=e.target.value.trim(),pc=pastC().filter(x=>q.split(/\s+/).every(t=>x.n.toLowerCase().includes(t))).slice(0,5);
+    const sr=searchItems(q),res=sr.list.slice(0,10);if(!sr.full)st.miss=e.target.value.trim();
+    box.hidden=false;box.innerHTML=res.length?(sr.full?'':'<div style="padding:9px 11px;color:var(--mute)">沒有完全符合的，最接近的是：</div>')+res.map(i=>`<button type="button" data-add="${esc(i.id)}"${$('#jded').checked&&i.stock!=null&&!(avail(i)>0)?' disabled':''}><span>${esc(i.name)}</span><span style="color:var(--mute)">${i.stock==null?'未盤點':'庫存 '+esc(avail(i))}</span></button>`).join(''):'<div style="padding:9px 11px;color:var(--mute)">庫存裡找不到</div>';
+    const raw=e.target.value.trim(),pc=pastC().filter(x=>q.split(/\s+/).every(t=>flat(x.n).includes(flat(t)))).slice(0,5);
     box.innerHTML+=pc.map(x=>`<button type="button" data-cadd="${esc(x.n)}" data-ccost="${esc(x.cost==null?'':x.cost)}"><span>${esc(x.n)}</span><span style="color:var(--mute)">自訂${x.cost?'，'+esc(jn(x.cost)):''}</span></button>`).join('')+(pc.some(x=>x.n===raw)?'':`<button type="button" data-cadd="${esc(raw)}"><span>＋ 自訂「${esc(raw)}」</span><span style="color:var(--mute)">只算成本</span></button>`);
   });
   $('#jf').onsubmit=async e=>{
@@ -616,12 +716,12 @@ function newJob(old){
     if(st.mats.some(m=>!m.itemId&&!cleanC(m.name))){st.mats=st.mats.filter(m=>m.itemId||cleanC(m.name));draw()}
     {const nc=st.mats.find(m=>!m.itemId&&(m.cost==null||isNaN(m.cost)));if(nc){$('#jerr').textContent=`「${cleanC(nc.name)}」還沒填單位成本，利潤會算錯。不用錢請填 0`;return}}
     for(const m of st.mats)if(!(Number(m.qty)>0)){$('#jerr').textContent='材料數量要大於 0';return}
-    const own=st.mats.filter(m=>m.itemId),cus=st.mats.filter(m=>!m.itemId),deduct=$('#jded').checked&&(own.length>0||!cus.length);
+    const own=st.mats.filter(canDed),cus=st.mats.filter(m=>!canDed(m)),deduct=$('#jded').checked&&(own.length>0||!cus.length);
     if(old&&!st.saved&&!st.voided&&snap()===st.snap){dlg.close();toast('沒有修改');return}
-    if(deduct){const bad=own.find(m=>m.stock==null||m.stock<Number(m.qty));if(bad){$('#jerr').textContent=`「${bad.name}」${bad.stock==null?'還沒盤點':'庫存只有 '+bad.stock}，不能扣庫存。請先盤點，或取消「扣庫存」`;return}}
+    if(deduct){const bad=own.find(m=>m.stock<Number(m.qty));if(bad){$('#jerr').textContent=`「${bad.name}」庫存只有 ${bad.stock}，不夠扣。請先盤點，或取消「扣庫存」`;return}}
     b.disabled=true;
-    const job={types:[...st.types],model:f.model.value,year:f.year.value,ctype:st.ctype,ref:hasRef(st.ctype)?f.ref.value.trim():'',price:f.price.value,pay:st.pay,date:f.date.value,note:packNote(f.note.value,f.disc.value,f.bite.value)};
-    if(deduct){job.mats=own.map(m=>({itemId:m.itemId,qty:Number(m.qty)}));if(cus.length)job.note=[...cus.map(tokC),job.note].filter(Boolean).join('；')}
+    const job={types:[...st.types],model:canonCar(f.model.value),year:f.year.value,ctype:st.ctype,ref:hasRef(st.ctype)?f.ref.value.trim():'',price:f.price.value,pay:st.pay,date:f.date.value,note:packNote(f.note.value,f.disc.value,f.bite.value)};
+    if(deduct){job.mats=own.map(m=>({itemId:m.itemId,qty:Number(m.qty)}));if(cus.length)job.note=[...cus.map(m=>m.itemId?tokN(m):tokC(m)),job.note].filter(Boolean).join('；')}
     else Object.assign(job,{history:true,key:jkey,hmats:st.mats.map(m=>({name:m.itemId?m.name:fullC(m),qty:Number(m.qty),unit:m.unit||'',cost:m.cost||0}))});
     const send=async body=>{let d;try{d=await api(body)}catch(x){d={ok:false,error:'連線失敗'}}return d};
     const fail=(d,extra)=>{$('#jerr').textContent=(extra||'')+(d.error==='pin'?'登入已失效，請重新登入':d.error||'儲存失敗');b.disabled=false};
@@ -637,16 +737,16 @@ function newJob(old){
   if(old){
     const f=$('#jf');old.types.forEach(t=>st.types.add(t));st.ctype=old.ctype||'';st.pay=old.pay||'現金';
     f.model.value=old.model||'';f.year.value=old.year||'';f.ref.value=old.ref||'';f.price.value=old.price;f.date.value=old.date;f.note.value=noteRest(old.note);syncNote();f.disc.value=discOf(old.note)||'';f.bite.value=biteOf(old.note);
-    $('#jded').checked=oldDed&&(old.mats.some(m=>m.itemId)||old.date.slice(0,7)===today.slice(0,7));
-    st.mats=old.mats.map(m=>{const i=S.items.find(x=>m.itemId?x.id===m.itemId:x.name===m.name);const x=splitC(m.name);return{itemId:i?i.id:'',name:i?m.name:x.name,src:i?'':x.src,unit:m.unit||'',stock:avail(i),cost:m.cost,qty:m.qty}});
+    $('#jded').checked=oldDed&&(old.mats.some(m=>m.itemId)||(dedDef()&&old.date.slice(0,7)===today.slice(0,7)));
+    st.mats=old.mats.map(m=>{const i=S.items.find(x=>m.itemId?x.id===m.itemId:x.name===m.name);const x=splitC(m.name);return{itemId:i?i.id:'',name:i?m.name:x.name,src:i?'':x.src,unit:m.unit||'',stock:avail(i),cost:m.cost,qty:m.qty,nd:!!m.nd}});
   }
-  draw();
+  draw();dow();
   if(old)st.snap=snap();
 }
 $('#bJob').onclick=()=>newJob();
 /* ---------- 快速記（貼文字 → 拆成工作 → 確認後入帳） ---------- */
 const hw=s=>String(s||'').replace(/[Ａ-Ｚａ-ｚ０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/[：]/g,':').replace(/[，]/g,',').replace(/　/g,' ').replace(/×/g,'x');
-const QT=[[/複製|複制/,'複製鑰匙'],[/無樣|无样|全丟|全丢/,'鑰匙全丟'],[/開鎖|開門|开锁/,'開門'],[/鎖頭/,'鎖頭維修'],[/方向盤鎖|ELV/i,'方向盤鎖維修'],[/EIS|防盜電腦|防盜/i,'防盜電腦維修'],[/引擎電腦|ECU/i,'引擎電腦維修'],[/換殼|修鑰匙|換電池|修理/,'鑰匙維修／更換']];
+const QT=[[/複製|複制/,'複製鑰匙'],[/無樣|无样|全丟|全丢/,'鑰匙全丟'],[/開鎖|開門|开锁/,'開門'],[/鎖頭/,'鎖頭維修'],[/方向盤鎖|ELV/i,'方向盤鎖維修'],[/EIS|防盜電腦|防盜/i,'防盜電腦維修'],[/引擎電腦|ECU/i,'引擎電腦維修'],[/換(?:鑰匙)?(?:外)?殼/,'更換鑰匙外殼'],[/換(?:充電)?電池/,'更換充電電池'],[/修鑰匙|修理/,'鑰匙維修／更換'],[/晶片(?:無樣|全丟)/,'晶片無樣']];
 const QC=[['保養廠',/保養廠/],['車行',/車行/],['當舖',/當舖|當鋪/],['同行',/同行|鎖店代工/],['介紹',/介紹/],['一般客',/一般客/]];
 const aliasGet=()=>{try{return JSON.parse(localStorage.getItem('matAlias')||'{}')}catch(e){return{}}};
 const aliasSet=(k,id)=>{if(!k)return;try{const a=aliasGet();a[k]=id;localStorage.setItem('matAlias',JSON.stringify(a))}catch(e){}};
@@ -655,10 +755,13 @@ function qtoks(s){s=hw(s).toLowerCase();const t=new Set();(s.match(/[a-z0-9]+/g)
 function matchMat(txt){
   const k=mkey(txt),al=aliasGet();
   if(al[k]){const i=S.items.find(x=>x.id===al[k]);if(i)return{item:i,cands:[i],auto:true}}
+  const sr=searchItems(txt),nick=S.items.find(i=>nickOf(i).some(n=>flat(n)===flat(txt)));
+  if(nick)return{item:nick,cands:[nick],auto:true};
+  if(sr.full&&sr.list.length===1)return{item:sr.list[0],cands:sr.list,auto:true};
   const tk=qtoks(txt);if(!tk.length)return{item:null,cands:[],auto:false};
   const sc=S.items.map(i=>{const h=(i._h||(i._h=hay(i))).replace(/／/g,'/');const hit=tk.filter(t=>h.includes(t)).length;return{i,s:hit/tk.length,l:i.name.length}}).filter(x=>x.s>0.5);
   sc.sort((a,b)=>b.s-a.s||(b.i.stock>0)-(a.i.stock>0)||a.l-b.l);
-  const cands=sc.slice(0,6).map(x=>x.i);
+  const cands=[...new Set([...sr.list.slice(0,6),...sc.slice(0,6).map(x=>x.i)])].slice(0,8);
   const top=sc[0],second=sc[1];
   const auto=!!top&&top.s>=0.999&&(!second||second.s<0.999||top.l<=second.l-0);
   const many=sc.filter(x=>x.s>=0.999).length;
@@ -670,7 +773,7 @@ function parseQuick(text){
   for(let raw of String(text).split(/\n+/)){
     let line=hw(raw).trim();if(!line)continue;
     const dm=line.match(/^(\d{1,2})[\/月.](\d{1,2})[日號号]?\s*/);
-    if(dm){curD=`${Y}-${String(dm[1]).padStart(2,'0')}-${String(dm[2]).padStart(2,'0')}`;line=line.slice(dm[0].length)}
+    if(dm){const md=`${String(dm[1]).padStart(2,'0')}-${String(dm[2]).padStart(2,'0')}`;/* 比今天晚一個月以上＝去年的單（1 月補記 12 月） */const lim=new Date(Date.parse(today+'T12:00:00Z')+31*864e5).toISOString().slice(0,10);curD=`${`${Y}-${md}`>lim?Y-1:Y}-${md}`;line=line.slice(dm[0].length)}
     if(!line)continue;
     const j={date:curD||today,model:'',year:'',types:[],ctype:'',ref:'',price:'',pay:'現金',mats:[],note:'',raw};
     let note=[];const full=line;
@@ -692,10 +795,11 @@ function parseQuick(text){
     /* 有寫明智能／遙控／機械＋動作 → 用細分類型，取代籠統的複製／全丟 */
     const kt=[...line.matchAll(/(智能|遙控|機械)(?:鑰匙)?\s*(複製|複制|全丟|全丢|無樣|維修)/g)].map(x=>x[1]+'鑰匙'+({複制:'複製',全丢:'全丟',無樣:'全丟'}[x[2]]||x[2])).filter(t=>JTYPES.includes(t));
     if(kt.length)j.types=[...new Set([...kt,...j.types.filter(t=>t!=='複製鑰匙'&&t!=='鑰匙全丟')])];
+    if(j.types.includes('晶片無樣'))j.types=j.types.filter(t=>t!=='鑰匙全丟');
     if(!j.types.length)j.types=['複製鑰匙'];
     for(const [c,re] of QC)if(re.test(full)){j.ctype=c;if(c==='介紹'&&/師傅/.test(full))j.ref='師傅';break}
     if(shop){j.ctype=shop[0];j.ref=shop[1]}
-    const first=line.trim().split(/\s+/)[0]||'';j.model=first;
+    const first=line.trim().split(/\s+/)[0]||'';j.model=canonCar(first);
     const ym=line.match(/\b(19|20)\d{2}\b/);if(ym)j.year=ym[0];
     mp=mp.replace(/保養廠|車行|同行|師傅介紹|介紹|當舖|一般客/g,' ');
     const mats=[];
@@ -716,11 +820,11 @@ function quickEntry(){
   openDlg(`<div class="dh"><h2>快速記</h2><button class="btn sm" data-close>關閉</button></div><div class="db">
   <p style="color:var(--mute);font-size:.85rem;margin:0 0 6px">一行一筆，日期可省略（沿用上一行）。例：<br>12/20 IS350 收3500 用VVDI 4D豐田x1 保養廠 備註：下週再來</p>
   <textarea id="qt" rows="7" placeholder="貼上或輸入…" style="width:100%"></textarea>
-  <label style="display:flex;gap:8px;align-items:center;margin:8px 0;font-size:.9rem"><input type="checkbox" id="qd" checked style="width:auto"> 入帳時扣庫存（補記舊單請取消）</label>
+  <label style="display:flex;gap:8px;align-items:center;margin:8px 0;font-size:.9rem"><input type="checkbox" id="qd"${dedDef()?' checked':''} style="width:auto"> 入帳時扣庫存（全部盤點完再勾，會記住你的選擇）</label>
   <div class="acts"><button class="btn pri" id="qgo" style="flex:1;min-height:44px">解析</button></div>
   <div id="qres"></div></div>`);
   let banner='';
-  const sumHtml=j=>{const deduct=$('#qd').checked;const mats=j.mats.filter(m=>!blankMat(m));const unmatched=mats.some(m=>!m.itemId&&!m.free);const eff=deduct&&!unmatched&&(mats.some(m=>m.itemId)||!mats.some(m=>m.free));let cost=0,unk=0;mats.forEach(m=>{const it=S.items.find(x=>x.id===m.itemId);const c=m.free?Number(m.cost):(it&&it.cost!=null?it.cost:null);if(c==null||isNaN(c)||(m.free?String(m.cost).trim()==='':!c))unk++;cost+=(c||0)*(Number(m.qty)||0)});j.cost=cost;j.eff=eff;const d=discOf(j.note),bt=biteOf(j.note);return `${d||bt?`<b>${[d?'便宜 '+esc(d.toLocaleString('en-US')):'',bt?'齒號 '+esc(bt):''].filter(Boolean).join('｜')}</b><br>`:''}材料成本約 ${esc(jn(cost))}${unk?`（${unk} 項沒成本）`:''}｜利潤 <b>${esc(jn((Number(j.price)||0)-cost))}</b>｜${eff?(mats.some(m=>m.free)?'庫存品項會扣，自訂的只算成本':'會扣庫存'):'<span style="color:var(--mute)">不扣庫存'+(deduct&&unmatched?'（有材料還沒選）':'')+'</span>'}`};
+  const sumHtml=j=>{const deduct=$('#qd').checked;const mats=j.mats.filter(m=>!blankMat(m));const unmatched=mats.some(m=>!m.itemId&&!m.free);const cd=m=>{const it=S.items.find(x=>x.id===m.itemId);return !!it&&it.stock!=null};const eff=deduct&&!unmatched&&(mats.some(cd)||!mats.length);let cost=0,unk=0;mats.forEach(m=>{const it=S.items.find(x=>x.id===m.itemId);const c=m.free?Number(m.cost):(it&&it.cost!=null?it.cost:null);if(c==null||isNaN(c)||(m.free?String(m.cost).trim()==='':!c))unk++;cost+=(c||0)*(Number(m.qty)||0)});j.cost=cost;j.eff=eff;const d=discOf(j.note),bt=biteOf(j.note);return `${d||bt?`<b>${[d?'便宜 '+esc(d.toLocaleString('en-US')):'',bt?'齒號 '+esc(bt):''].filter(Boolean).join('｜')}</b><br>`:''}材料成本約 ${esc(jn(cost))}${unk?`（${unk} 項沒成本）`:''}｜利潤 <b>${esc(jn((Number(j.price)||0)-cost))}</b>｜${eff?(mats.some(m=>!cd(m))?'有盤點的會扣，其他只算成本':'會扣庫存'):'<span style="color:var(--mute)">不扣庫存'+(deduct&&unmatched?'（有材料還沒選）':'')+'</span>'}`};
   const draw=()=>{
     $('#qres').innerHTML=(banner?`<div role="status" style="position:sticky;top:0;z-index:5;background:#1b7f3b;color:#fff;border-radius:10px;padding:12px;margin:10px 0;font-weight:600">${esc(banner)}</div>`:'')+jobs.map((j,k)=>{
       if(j.done)return `<div class="card-q" data-k="${k}" style="border:2px solid #1b7f3b;border-radius:10px;padding:10px;margin:10px 0"><b style="color:#1b7f3b">✅ 已入帳</b>　${esc(j.doneMsg)}</div>`;
@@ -752,12 +856,12 @@ function quickEntry(){
     if(j.mats.some(m=>!(Number(m.qty)>0))){j.err='材料數量要大於 0';return false}
     const unmatched=j.mats.filter(m=>!m.itemId&&!m.free);
     if(unmatched.length){j.err='還有材料沒選品項：「'+unmatched[0].txt+'」（不在庫存的可選「自訂材料」）';return false}
-    const deduct=$('#qd').checked&&(j.mats.some(m=>m.itemId)||!j.mats.some(m=>m.free));
-    const base={types,model:j.model,year:j.year,ctype:j.ctype,ref:hasRef(j.ctype)?(j.ref||'').trim():'',price:j.price,pay:j.pay,date:j.date,note:j.note};
+    const itm=m=>S.items.find(x=>x.id===m.itemId),cd=m=>{const it=itm(m);return !!it&&it.stock!=null};const deduct=$('#qd').checked&&(j.mats.some(cd)||!j.mats.length);
+    const base={types,model:canonCar(j.model),year:j.year,ctype:j.ctype,ref:hasRef(j.ctype)?(j.ref||'').trim():'',price:j.price,pay:j.pay,date:j.date,note:j.note};
     let job;
-    const qc=m=>({name:m.txt,src:m.src,qty:m.qty,cost:m.cost}),fr=j.mats.filter(m=>m.free);
-    if(deduct&&fr.length)base.note=[...fr.map(m=>tokC(qc(m))),base.note].filter(Boolean).join('；');
-    if(deduct)job=Object.assign(base,{mats:j.mats.filter(m=>m.itemId).map(m=>({itemId:m.itemId,qty:Number(m.qty)}))});
+    const qc=m=>({name:m.txt,src:m.src,qty:m.qty,cost:m.cost}),fr=j.mats.filter(m=>!cd(m));
+    if(deduct&&fr.length)base.note=[...fr.map(m=>m.free?tokC(qc(m)):tokN({name:itm(m).name,qty:m.qty,cost:itm(m).cost})),base.note].filter(Boolean).join('；');
+    if(deduct)job=Object.assign(base,{mats:j.mats.filter(cd).map(m=>({itemId:m.itemId,qty:Number(m.qty)}))});
     else job=Object.assign(base,{history:true,key:'q'+Date.now().toString(36)+k,hmats:j.mats.map(m=>{const it=S.items.find(x=>x.id===m.itemId);return{name:m.free?fullC(qc(m)):it.name,qty:Number(m.qty)||1,unit:it?it.unit:'',cost:m.free?(Number(m.cost)||0):(it&&it.cost||0)}})});
     let d;try{d=await api({mat:'jobSave',job})}catch(x){d={ok:false,error:'連線失敗（先別重按，請到「工作」分頁確認有沒有記上）'}}
     if(!d.ok){j.err=d.error==='pin'?'登入已失效，請重新登入':d.error;return false}
@@ -776,7 +880,7 @@ function quickEntry(){
     const pb=t.closest('[data-pid]');if(pb){const c=t.closest('.card-q'),j=jobs[Number(c.dataset.k)],mi=Number(pb.dataset.pm);const m=j.mats[mi];m.itemId=pb.dataset.pid;m.free=false;if(!m.cands.includes(m.itemId))m.cands.unshift(m.itemId);aliasSet(mkey(m.txt),m.itemId);draw()}
   };
   dlg.oninput=dlg.onchange=e=>{
-    const t=e.target;if(t.id==='qd'){draw();return}
+    const t=e.target;if(t.id==='qd'){if(e.type==='change')dedSet(t.checked);draw();return}
     const c=t.closest('.card-q');if(!c)return;const j=jobs[Number(c.dataset.k)];
     const upd=()=>{const el=c.querySelector('[data-sum]');if(el)el.innerHTML=sumHtml(j)};
     if(t.dataset.f){const f=t.dataset.f;if(f==='types')j.types=t.value.split(/[、,]/).map(s=>s.trim()).filter(Boolean);else j[f]=t.value;if(f==='price'||f==='note')upd();if(f==='ref'){const b=c.querySelector('[data-refs]');if(b&&e.type==='input')b.innerHTML=refChips(j.ctype,j.ref)}if(f==='ctype'&&e.type==='change'){j.ref='';draw()}return}
@@ -787,7 +891,7 @@ function quickEntry(){
     if(t.dataset.mi!=null&&e.type==='change'){const m=j.mats[Number(t.dataset.mi)];if(t.value==='__free'){m.free=true;m.itemId=''}else if(t.value){m.itemId=t.value;m.free=false;aliasSet(mkey(m.txt),t.value)}draw();return}
     if(t.dataset.ms!=null){if(e.type==='change')return;/* 失焦的 change 會重畫清單，讓點選落空 */const i=Number(t.dataset.ms),q=t.value.trim().toLowerCase(),box=c.querySelector(`[data-mp="${i}"]`);
       if(!q){box.hidden=true;return}
-      const res=S.items.filter(x=>q.split(/\s+/).every(w=>(x._h||(x._h=hay(x))).includes(w))).slice(0,8);
+      const res=searchItems(q).list.slice(0,10);
       box.hidden=false;box.innerHTML=res.length?res.map(x=>`<button type="button" data-pid="${esc(x.id)}" data-pm="${i}"><span>${esc(x.name)}</span><span style="color:var(--mute)">${x.stock==null?'未盤點':'庫存 '+esc(x.stock)}</span></button>`).join(''):'<div style="padding:9px 11px;color:var(--mute)">找不到</div>'}
   };
 }
@@ -796,7 +900,7 @@ $('#bQuick').onclick=quickEntry;
 
 /* ---------- 匯出 ---------- */
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
-const stamp=()=>new Date().toISOString().slice(0,10);
+const stamp=localDay;
 $('#bJson').onclick=()=>download(`首席材料庫存備份-${stamp()}.json`,JSON.stringify({exported:new Date().toISOString(),items:S.items,movements:S.moves},null,1),'application/json');
 $('#bCsv').onclick=()=>{
   const H=['名稱','品牌','SKU','零件料號','頻率','晶片','來源','位置','現有庫存','單位','警戒','單位成本NT','庫存價值NT','最後盤點','備註'];
