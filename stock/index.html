@@ -154,7 +154,7 @@ try{pin=sessionStorage.getItem('mpin')||''}catch(e){}
 if(!pin)try{const r=JSON.parse(localStorage.getItem('mpinr')||'null');if(r&&r.p&&r.x>Date.now())pin=r.p;else if(r)localStorage.removeItem('mpinr')}catch(e){}
 const S={items:[],moves:[],jobs:[],rate:5,tab:'all',brand:'全部',q:'',sort:'name',jmonth:new Date().toISOString().slice(0,7),jtype:'全部'};
 const JTYPES=['智能鑰匙複製','智能鑰匙全丟','智能鑰匙維修','遙控鑰匙複製','遙控鑰匙全丟','遙控鑰匙維修','機械鑰匙複製','機械鑰匙全丟','複製鑰匙','鑰匙全丟','方向盤鎖維修','鎖頭維修','防盜電腦維修','引擎電腦維修'];
-const CTYPES=['車行','保養廠','當舖','一般客','介紹'];
+const CTYPES=['車行','保養廠','當舖','同行','一般客','介紹'];
 const PAYS=['現金','轉帳','未收款'];
 const KIND={opening:'期初',in:'進貨',out:'使用',count:'盤點',history:'歷史',delete:'刪除'};
 const STALE_DAYS=60;
@@ -485,6 +485,15 @@ function openJob(id){
   dlg.querySelectorAll('[data-pay]').forEach(b=>b.onclick=()=>call({mat:'jobPay',id:j.id,pay:b.dataset.pay},'已更新付款'));
   const v=$('#jvoid');if(v)v.onclick=()=>{if(v.dataset.sure)call({mat:'jobVoid',id:j.id},'已作廢，材料已加回庫存');else{v.dataset.sure=1;v.textContent='確定作廢？再按一次（材料會加回庫存）'}};
 }
+/* 店家／介紹人名稱：直接從帳上記過的整理，常用的排前面 */
+const hasRef=c=>!!c&&c!=='一般客';
+const refLabel=c=>c==='介紹'?'介紹人（誰介紹的）':c+'名稱（可不填）';
+function refNames(c){const m={};S.jobs.forEach(j=>{const n=(j.ref||'').trim();if(n&&j.status!=='作廢'&&(!c||j.ctype===c))m[n]=(m[n]||0)+1});return Object.keys(m).sort((a,b)=>m[b]-m[a]||a.localeCompare(b,'zh-Hant'))}
+function refChips(c,cur){
+  cur=(cur||'').trim();const all=refNames(c),q=cur.toLowerCase();
+  const show=!cur||all.includes(cur)?all:all.filter(n=>n.toLowerCase().includes(q));
+  return show.slice(0,30).map(n=>`<button type="button" class="opt" data-ref="${esc(n)}" aria-pressed="${n===cur}">${esc(n)}</button>`).join('')||(cur?'<span style="color:var(--mute);font-size:.8rem">新名稱，存好後下次就能直接選</span>':'');
+}
 function showJobMonth(d){S.lastDate=d;S.jmonth=d.slice(0,7);S.jtype='全部';S.q='';$('#q').value=''}
 function newJob(){
   const st={types:new Set(),ctype:'',pay:'現金',mats:[]},jkey='n'+Date.now().toString(36);
@@ -502,7 +511,7 @@ function newJob(){
   <label class="fld">年份<input name="year" type="text" inputmode="numeric" placeholder="例：2018" maxlength="12"></label></div>
   <datalist id="jmodels">${models.map(m=>`<option value="${esc(m)}">`).join('')}</datalist>
   <div class="sec">客人類型</div><div class="opts" id="jC"></div>
-  <label class="fld" id="jRefw" hidden>介紹人（誰介紹的）<input name="ref" type="text" maxlength="30"></label>
+  <div id="jRefw" hidden><label class="fld"><span id="jRefl"></span><input name="ref" type="text" maxlength="30" placeholder="輸入新名稱，或點下面選" autocomplete="off"></label><div class="opts" id="jRefs" style="margin-top:6px"></div></div>
   <div class="two"><label class="fld">收費（NT$）<input name="price" type="number" inputmode="numeric" min="0" step="any" required></label>
   <label class="fld">日期<input name="date" type="date" value="${dday}" required></label></div>
   <div class="sec">付款方式</div><div class="opts" id="jP"></div>
@@ -517,10 +526,11 @@ function newJob(){
     $('#jT').innerHTML=allT.map(t=>`<button type="button" class="opt" data-t="${esc(t)}" aria-pressed="${st.types.has(t)}">${esc(t)}</button>`).join('');
     $('#jC').innerHTML=allC.map(t=>`<button type="button" class="opt" data-c="${esc(t)}" aria-pressed="${st.ctype===t}">${esc(t)}</button>`).join('');
     $('#jP').innerHTML=PAYS.map(t=>`<button type="button" class="opt" data-p="${esc(t)}" aria-pressed="${st.pay===t}">${esc(t)}</button>`).join('');
-    $('#jRefw').hidden=st.ctype!=='介紹';
+    $('#jRefw').hidden=!hasRef(st.ctype);if(hasRef(st.ctype)){$('#jRefl').textContent=refLabel(st.ctype);drawRef()}
     $('#jM').innerHTML=st.mats.map((m,k)=>`<div class="mrow"><span>${esc(m.name)}<br><small style="color:var(--mute)">${m.stock==null?'未盤點':'庫存 '+esc(m.stock)+' '+esc(m.unit)}</small></span><input type="number" inputmode="decimal" min="0" step="any" value="${esc(m.qty)}" data-q="${k}"><button type="button" class="btn sm" data-rm="${k}">移除</button></div>`).join('');
     sum();
   };
+  const drawRef=()=>{$('#jRefs').innerHTML=refChips(st.ctype,$('#jf').ref.value)};
   const sum=()=>{
     const price=Number($('#jf').price.value)||0;let cost=0,unk=0;
     st.mats.forEach(m=>{if(m.cost==null)unk++;cost+=(Number(m.qty)||0)*(m.cost||0)});
@@ -528,12 +538,13 @@ function newJob(){
   };
   $('#jf').addEventListener('click',e=>{
     const t=e.target.closest('[data-t]');if(t){const v=t.dataset.t;st.types.has(v)?st.types.delete(v):st.types.add(v);draw();return}
-    const c=e.target.closest('[data-c]');if(c){st.ctype=st.ctype===c.dataset.c?'':c.dataset.c;draw();return}
+    const c=e.target.closest('[data-c]');if(c){st.ctype=st.ctype===c.dataset.c?'':c.dataset.c;$('#jf').ref.value='';draw();return}
+    const rf=e.target.closest('[data-ref]');if(rf){const i=$('#jf').ref;i.value=i.value.trim()===rf.dataset.ref?'':rf.dataset.ref;drawRef();return}
     const p=e.target.closest('[data-p]');if(p){st.pay=p.dataset.p;draw();return}
     const r=e.target.closest('[data-rm]');if(r){st.mats.splice(Number(r.dataset.rm),1);draw();return}
     const a=e.target.closest('[data-add]');if(a){const i=S.items.find(x=>x.id===a.dataset.add);if(i&&!st.mats.some(m=>m.itemId===i.id))st.mats.push({itemId:i.id,name:i.name,unit:i.unit,stock:i.stock,cost:i.cost,qty:1});$('#jq').value='';$('#jpick').hidden=true;draw()}
   });
-  $('#jf').addEventListener('input',e=>{const q=e.target.dataset.q;if(q!=null){st.mats[Number(q)].qty=e.target.value;sum()}else if(e.target.name==='price')sum()});
+  $('#jf').addEventListener('input',e=>{const q=e.target.dataset.q;if(q!=null){st.mats[Number(q)].qty=e.target.value;sum()}else if(e.target.name==='price')sum();else if(e.target.name==='ref')drawRef()});
   $('#jTadd').onclick=()=>{const v=$('#jTnew').value.trim();if(v){if(!allT.includes(v))allT.push(v);st.types.add(v);$('#jTnew').value='';draw()}};
   $('#jTnew').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('#jTadd').click()}});
   $('#jq').addEventListener('keydown',e=>{if(e.key==='Enter')e.preventDefault()});
@@ -551,7 +562,7 @@ function newJob(){
     const deduct=$('#jded').checked;
     if(deduct){const bad=st.mats.find(m=>m.stock==null||m.stock<Number(m.qty));if(bad){$('#jerr').textContent=`「${bad.name}」${bad.stock==null?'還沒盤點':'庫存只有 '+bad.stock}，不能扣庫存。請先盤點，或取消「扣庫存」`;return}}
     b.disabled=true;
-    const job={types:[...st.types],model:f.model.value,year:f.year.value,ctype:st.ctype,ref:st.ctype==='介紹'?f.ref.value:'',price:f.price.value,pay:st.pay,date:f.date.value,note:f.note.value};
+    const job={types:[...st.types],model:f.model.value,year:f.year.value,ctype:st.ctype,ref:hasRef(st.ctype)?f.ref.value.trim():'',price:f.price.value,pay:st.pay,date:f.date.value,note:f.note.value};
     if(deduct)job.mats=st.mats.map(m=>({itemId:m.itemId,qty:Number(m.qty)}));
     else Object.assign(job,{history:true,key:jkey,hmats:st.mats.map(m=>({name:m.name,qty:Number(m.qty),unit:m.unit||'',cost:m.cost||0}))});
     let d;try{d=await api({mat:'jobSave',job})}catch(x){d={ok:false,error:'連線失敗'}}
@@ -592,6 +603,11 @@ function parseQuick(text){
     const j={date:curD||today,model:'',year:'',types:[],ctype:'',ref:'',price:'',pay:'現金',mats:[],note:'',raw};
     let note=[];const full=line;
     const rm=line.match(/備註\s*:?\s*(.*)$/);if(rm){note.push(rm[1]);line=line.slice(0,rm.index)}
+    const said=(QC.find(([,re])=>re.test(line))||[])[0]||'';
+    let shop=null;const toks=line.split(/[\s,、]+/).slice(1);
+    for(const [c] of QC){if(!hasRef(c)||(said&&said!==c))continue;const n=refNames(c).find(n=>toks.includes(hw(n)));if(n){shop=[c,n,hw(n)];break}}
+    if(!shop)for(const t of toks){const x=t.match(/^(.{1,12}?)(保養廠|車行|當舖|當鋪|介紹)$/);if(x&&!/便宜|優惠|^給|用|收\d/.test(x[1])){const c=x[2]==='當鋪'?'當舖':x[2];shop=[c,c==='介紹'?x[1]:t,t];break}}
+    if(shop){const at=line.lastIndexOf(shop[2]);line=line.slice(0,at)+' '+line.slice(at+shop[2].length)}
     const dc=line.match(/便宜\s*\d+[^\s用]*/);if(dc){note.push(dc[0]);line=line.replace(dc[0],' ')}
     let mp='';const um=line.match(/(?:^|\s)(?:使用|用)\s*(.*)$/);if(um){mp=um[1];line=line.slice(0,um.index)}
     const pm=line.match(/收\s*(\d+)/)||line.match(/(?:^|\s)(\d{3,6})(?=\s|$)/);
@@ -605,6 +621,7 @@ function parseQuick(text){
     if(kt.length)j.types=[...new Set([...kt,...j.types.filter(t=>t!=='複製鑰匙'&&t!=='鑰匙全丟')])];
     if(!j.types.length)j.types=['複製鑰匙'];
     for(const [c,re] of QC)if(re.test(full)){j.ctype=c;if(c==='介紹'&&/師傅/.test(full))j.ref='師傅';break}
+    if(shop){j.ctype=shop[0];j.ref=shop[1]}
     const first=line.trim().split(/\s+/)[0]||'';j.model=first;
     const ym=line.match(/\b(19|20)\d{2}\b/);if(ym)j.year=ym[0];
     mp=mp.replace(/保養廠|車行|同行|師傅介紹|介紹|當舖|一般客/g,' ');
@@ -638,7 +655,8 @@ function quickEntry(){
       <div class="two"><label class="fld">日期<input type="date" data-f="date" value="${esc(j.date)}"></label><label class="fld">車型<input type="text" data-f="model" value="${esc(j.model)}"></label></div>
       <div class="two"><label class="fld">收費<input type="number" inputmode="numeric" data-f="price" value="${esc(j.price)}"></label><label class="fld">付款<select data-f="pay">${PAYS.map(p=>`<option${p===j.pay?' selected':''}>${p}</option>`).join('')}</select></label></div>
       <label class="fld">工作類型（用「、」分開）<input type="text" data-f="types" value="${esc(j.types.join('、'))}"></label>
-      <div class="two"><label class="fld">客人類型<input type="text" data-f="ctype" value="${esc(j.ctype)}"></label><label class="fld">介紹人<input type="text" data-f="ref" value="${esc(j.ref)}"></label></div>
+      <div class="two"><label class="fld">客人類型<select data-f="ctype"><option value="">（不填）</option>${[...new Set([...CTYPES,...S.jobs.map(x=>x.ctype),j.ctype].filter(Boolean))].map(c=>`<option${c===j.ctype?' selected':''}>${esc(c)}</option>`).join('')}</select></label>${hasRef(j.ctype)?`<label class="fld">${esc(j.ctype==='介紹'?'介紹人':j.ctype+'名稱')}<input type="text" data-f="ref" maxlength="30" value="${esc(j.ref)}" autocomplete="off"></label>`:'<span></span>'}</div>
+      ${hasRef(j.ctype)?`<div class="opts" data-refs style="margin:6px 0">${refChips(j.ctype,j.ref)}</div>`:''}
       ${j.mats.map((m,i)=>{
         return `<div style="margin:6px 0;font-size:.85rem">${m.added?(m.free?`<input type="text" data-mt="${i}" value="${esc(m.txt)}" placeholder="材料名稱" aria-label="材料名稱" style="width:100%;margin-bottom:3px">`:'<div style="color:var(--mute)">加選的材料（在下面搜尋）</div>'):`<div style="color:var(--mute)">「${esc(m.txt)}」</div>`}<div class="mrow" style="grid-template-columns:1fr 70px auto"><select data-mi="${i}"><option value="">${m.itemId?'—換一個—':'（請選庫存品項）'}</option>${[...new Set([m.itemId,...m.cands].filter(Boolean))].map(id=>{const it=S.items.find(x=>x.id===id);return it?`<option value="${esc(id)}"${id===m.itemId?' selected':''}>${esc(it.name)}（庫存${it.stock==null?'?':esc(it.stock)}，${it.cost?esc(nt(it.cost)):'無成本'}）</option>`:''}).join('')}<option value="__free"${m.free?' selected':''}>只記文字，不連庫存</option></select><input type="number" step="any" min="0" data-mq="${i}" value="${esc(m.qty)}"><button type="button" class="btn sm" data-mr="${i}">移除</button></div>
         <input type="search" data-ms="${i}" placeholder="搜尋庫存…" style="width:100%;margin-top:3px"><div class="pick" data-mp="${i}" hidden></div>
@@ -661,7 +679,7 @@ function quickEntry(){
     const unmatched=j.mats.filter(m=>!m.itemId&&!m.free);
     if(unmatched.length){j.err='還有材料沒選品項：「'+unmatched[0].txt+'」（可選「只記文字」）';return false}
     const deduct=$('#qd').checked&&!j.mats.some(m=>m.free);
-    const base={types,model:j.model,year:j.year,ctype:j.ctype,ref:j.ref,price:j.price,pay:j.pay,date:j.date,note:j.note};
+    const base={types,model:j.model,year:j.year,ctype:j.ctype,ref:hasRef(j.ctype)?(j.ref||'').trim():'',price:j.price,pay:j.pay,date:j.date,note:j.note};
     let job;
     if(deduct)job=Object.assign(base,{mats:j.mats.filter(m=>m.itemId).map(m=>({itemId:m.itemId,qty:Number(m.qty)}))});
     else job=Object.assign(base,{history:true,key:'q'+Date.now().toString(36)+k,hmats:j.mats.map(m=>{const it=S.items.find(x=>x.id===m.itemId);return{name:m.free?m.txt:it.name,qty:Number(m.qty)||1,unit:it?it.unit:'',cost:m.free?(Number(m.cost)||0):(it&&it.cost||0)}})});
@@ -674,6 +692,7 @@ function quickEntry(){
     if(t.id==='qgo'){jobs=parseQuick($('#qt').value);if(!jobs.length){toast('沒有可解析的內容');return}draw();return}
     if(t.dataset.save!=null){const k=Number(t.dataset.save);t.disabled=true;if(await save(k)){banner='✅ 已入帳：'+(jobs[k].model||'')+' '+jn(Number(jobs[k].price));toast('已入帳');try{navigator.vibrate&&navigator.vibrate(60)}catch(x){}await load(false);S.tab='jobs';draw();dlg.scrollTop=0;return}else t.disabled=false;draw();return}
     if(t.dataset.del!=null){jobs.splice(Number(t.dataset.del),1);draw();return}
+    if(t.dataset.ref!=null){const j=jobs[Number(t.closest('.card-q').dataset.k)];j.ref=(j.ref||'').trim()===t.dataset.ref?'':t.dataset.ref;draw();return}
     if(t.dataset.ma!=null){const k=Number(t.dataset.ma);jobs[k].mats.push({txt:'',qty:1,itemId:'',cands:[],free:false,cost:'',added:true});draw();const el=dlg.querySelector(`.card-q[data-k="${k}"] [data-ms="${jobs[k].mats.length-1}"]`);if(el)el.focus();return}
     if(t.dataset.mr!=null){const c=t.closest('.card-q');jobs[Number(c.dataset.k)].mats.splice(Number(t.dataset.mr),1);draw();return}
     if(t.id==='qall'){t.disabled=true;let n=0;for(let k=0;k<jobs.length;k++){if(!jobs[k].done&&await save(k))n++}banner='✅ 已入帳 '+n+' 筆';toast(banner);await load(false);draw();dlg.scrollTop=0;return}
@@ -683,7 +702,7 @@ function quickEntry(){
     const t=e.target;if(t.id==='qd'){draw();return}
     const c=t.closest('.card-q');if(!c)return;const j=jobs[Number(c.dataset.k)];
     const upd=()=>{const el=c.querySelector('[data-sum]');if(el)el.innerHTML=sumHtml(j)};
-    if(t.dataset.f){const f=t.dataset.f;if(f==='types')j.types=t.value.split(/[、,]/).map(s=>s.trim()).filter(Boolean);else j[f]=t.value;if(f==='price')upd();return}
+    if(t.dataset.f){const f=t.dataset.f;if(f==='types')j.types=t.value.split(/[、,]/).map(s=>s.trim()).filter(Boolean);else j[f]=t.value;if(f==='price')upd();if(f==='ref'){const b=c.querySelector('[data-refs]');if(b&&e.type==='input')b.innerHTML=refChips(j.ctype,j.ref)}if(f==='ctype'&&e.type==='change'){j.ref='';draw()}return}
     if(t.dataset.mq!=null){j.mats[Number(t.dataset.mq)].qty=t.value;upd();return}
     if(t.dataset.mt!=null){j.mats[Number(t.dataset.mt)].txt=t.value;return}
     if(t.dataset.mc!=null){j.mats[Number(t.dataset.mc)].cost=t.value;upd();return}
