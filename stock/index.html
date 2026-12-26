@@ -187,7 +187,7 @@ async function load(fromLogin){
     if(fromLogin||d.error==='pin'||d.error==='locked'){clearPin();showLogin(m)}else toast(m);
     return false;
   }
-  S.items=d.items||[];S.moves=d.movements||[];S.jobs=d.jobs||[];S.rate=d.rate||5;
+  S.items=d.items||[];S.moves=d.movements||[];S.jobs=(d.jobs||[]).map(addCustom);S.rate=d.rate||5;
   $('#login').hidden=true;$('#app').hidden=false;render();return true;
 }
 
@@ -451,7 +451,22 @@ const jn=n=>'NT$ '+Math.round(n||0).toLocaleString('en-US');
 function findDisc(n){const m=hw(n).match(/便宜[^\d；;,。\s]{0,8}\s*(?:NT\$\s*)?(\d[\d,]*)/)||hw(n).match(/(?:優惠|減收)\s*NT\$\s*(\d[\d,]*)/);if(!m)return null;const d=m[1].replace(/,+$/,'');return{v:String(Number(d.replace(/,/g,''))),at:m.index,len:m[0].length-(m[1].length-d.length),num:d.length}}
 function findBite(n){const m=hw(n).match(/齒號\s*[:#]?\s*([A-Za-z0-9][A-Za-z0-9-]*)/);return m?{v:m[1],at:m.index,len:m[0].length,num:m[1].length}:null}
 const discOf=n=>{const d=findDisc(n||'');return d?Number(d.v):0},biteOf=n=>{const b=findBite(n||'');return b?b.v:''};
-const noteRest=n=>String(n||'').split('；').filter(x=>!/^\s*(便宜\d+|齒號[A-Za-z0-9-]+)\s*$/.test(x)).join('；');
+/* 自訂材料（跟別人拿的、代工）：名稱〔來源〕。整筆不扣庫存時直接存成材料；
+   同一筆還要扣庫存時，後端只收庫存品項，所以自訂的寫在備註「另購：…」，讀取時再併回材料與成本 */
+const CT=/^\s*另購：(.+) x([\d.]+) @([\d.]+)\s*$/;
+const cleanC=x=>String(x||'').replace(/[；〔〕\n]/g,' ').replace(/\s+/g,' ').trim();
+const fullC=m=>cleanC(m.name)+(cleanC(m.src)?`〔${cleanC(m.src)}〕`:'');
+const splitC=n=>{const m=String(n).match(/^(.*?)〔(.+)〕$/);return m?{name:m[1],src:m[2]}:{name:n,src:''}};
+const tokC=m=>`另購：${fullC(m)} x${Number(m.qty)} @${Number(m.cost)||0}`;
+function addCustom(j){
+  const ex=String(j.note||'').split('；').map(x=>x.match(CT)).filter(Boolean).map(m=>({itemId:'',name:m[1],qty:Number(m[2]),unit:'',cost:Number(m[3])}));
+  if(!ex.length)return j;const c=ex.reduce((a,m)=>a+m.qty*m.cost,0);
+  return Object.assign({},j,{mats:[...j.mats,...ex],matCost:(Number(j.matCost)||0)+c,profit:(Number(j.profit)||0)-c});
+}
+function pastC(){const own=new Set(S.items.map(i=>i.name)),m=new Map();S.jobs.filter(j=>j.status!=='作廢').forEach(j=>j.mats.forEach(x=>{if(!x.itemId&&x.name&&!own.has(x.name)&&!m.has(x.name))m.set(x.name,x.cost||null)}));return[...m].map(([n,cost])=>({n,cost}))}
+function srcNames(){const m={};S.jobs.filter(j=>j.status!=='作廢').forEach(j=>j.mats.forEach(x=>{if(!x.itemId){const s=splitC(x.name).src;if(s)m[s]=(m[s]||0)+1}}));return Object.keys(m).sort((a,b)=>m[b]-m[a])}
+const srcChips=(k,cur)=>{const a=srcNames().slice(0,12);return a.length?`<div class="opts" style="margin-top:4px">${a.map(n=>`<button type="button" class="opt" data-csrc="${esc(n)}" data-ck="${k}" aria-pressed="${n===(cur||'').trim()}">${esc(n)}</button>`).join('')}</div>`:''};
+const noteRest=n=>String(n||'').split('；').filter(x=>!CT.test(x)&&!/^\s*(便宜\d+|齒號[A-Za-z0-9-]+)\s*$/.test(x)).join('；');
 /* 欄位有改就改備註裡的數字；清空就拿掉；備註沒寫就補在前面 */
 function packNote(note,disc,bite){
   let n=String(note||'').trim();const head=[];
@@ -542,6 +557,7 @@ function newJob(old){
   <div class="sec">用到的材料（沒有就不用填，可加好幾種）</div>
   <label style="display:flex;gap:8px;align-items:center;margin:4px 0 8px;font-size:.9rem"><input type="checkbox" id="jded" checked style="width:auto"> 扣庫存（補記舊單請取消）</label><div id="jM"></div>
   <input type="search" id="jq" placeholder="搜尋材料名稱、料號…" autocomplete="off"><div class="pick" id="jpick" hidden></div>
+  <button type="button" class="btn" id="jcus" style="width:100%;margin-top:6px">＋ 自訂材料（跟別人拿的、代工）</button>
   <div class="sum" id="jsum"></div>
   <div class="two"><label class="fld">便宜多少（NT$）<input name="disc" type="number" inputmode="numeric" min="0" step="1" placeholder="沒有就不填"></label>
   <label class="fld">齒號<input name="bite" type="text" maxlength="30" autocomplete="off" pattern="[A-Za-z0-9\\- ]*" title="齒號請用數字或英文" placeholder="沒有就不填"></label></div>
@@ -553,24 +569,32 @@ function newJob(old){
     $('#jC').innerHTML=allC.map(t=>`<button type="button" class="opt" data-c="${esc(t)}" aria-pressed="${st.ctype===t}">${esc(t)}</button>`).join('');
     $('#jP').innerHTML=PAYS.map(t=>`<button type="button" class="opt" data-p="${esc(t)}" aria-pressed="${st.pay===t}">${esc(t)}</button>`).join('');
     $('#jRefw').hidden=!hasRef(st.ctype);if(hasRef(st.ctype)){$('#jRefl').textContent=refLabel(st.ctype);drawRef()}
-    $('#jM').innerHTML=st.mats.map((m,k)=>`<div class="mrow"><span>${esc(m.name)}<br><small style="color:var(--mute)">${!m.itemId?'舊帳材料，沒連到庫存':m.stock==null?'未盤點':'庫存 '+esc(m.stock)+' '+esc(m.unit)}</small></span><input type="number" inputmode="decimal" min="0" step="any" value="${esc(m.qty)}" data-q="${k}"><button type="button" class="btn sm" data-rm="${k}">移除</button>${old&&!$('#jded').checked?`<label style="grid-column:1/-1;display:flex;gap:8px;align-items:center;font-size:.8rem;color:var(--mute)">單位成本 NT$<input type="number" inputmode="decimal" min="0" step="any" data-mcost="${k}" value="${esc(m.cost==null?'':m.cost)}" style="width:110px;padding:5px 8px"></label>`:''}</div>`).join('');
+    $('#jM').innerHTML=st.mats.map((m,k)=>!m.itemId?`<div style="border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:8px 0">
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:.8rem;color:var(--mute)"><span>自訂材料：會算成本，不動庫存</span><button type="button" class="btn sm" data-rm="${k}">移除</button></div>
+      <label class="fld">材料或代工名稱<input type="text" data-cn="${k}" maxlength="50" value="${esc(m.name)}" placeholder="例：NX 外殼、代工銑鑰匙" autocomplete="off"></label>
+      <label class="fld">跟誰拿／誰代工<input type="text" data-cs="${k}" maxlength="30" value="${esc(m.src||'')}" placeholder="可不填" autocomplete="off"></label>${srcChips(k,m.src)}
+      <div class="two"><label class="fld">數量<input type="number" inputmode="decimal" min="0" step="any" value="${esc(m.qty)}" data-q="${k}"></label><label class="fld">單位成本（NT$）<input type="number" inputmode="decimal" min="0" step="any" data-mcost="${k}" value="${esc(m.cost==null?'':m.cost)}"></label></div></div>`:`<div class="mrow"><span>${esc(m.name)}<br><small style="color:var(--mute)">${m.stock==null?'未盤點':'庫存 '+esc(m.stock)+' '+esc(m.unit)}</small></span><input type="number" inputmode="decimal" min="0" step="any" value="${esc(m.qty)}" data-q="${k}"><button type="button" class="btn sm" data-rm="${k}">移除</button>${old&&!$('#jded').checked?`<label style="grid-column:1/-1;display:flex;gap:8px;align-items:center;font-size:.8rem;color:var(--mute)">單位成本 NT$<input type="number" inputmode="decimal" min="0" step="any" data-mcost="${k}" value="${esc(m.cost==null?'':m.cost)}" style="width:110px;padding:5px 8px"></label>`:''}</div>`).join('');
     sum();
   };
   const drawRef=()=>{$('#jRefs').innerHTML=refChips(st.ctype,$('#jf').ref.value)};
   const sum=()=>{
     const price=Number($('#jf').price.value)||0;let cost=0,unk=0;
     st.mats.forEach(m=>{if(m.cost==null)unk++;cost+=(Number(m.qty)||0)*(m.cost||0)});
-    $('#jsum').innerHTML=`材料成本約 ${esc(jn(cost))}${unk?`（有 ${unk} 項沒成本資料）`:''}｜預估利潤 <b>${esc(jn(price-cost))}</b>${st.mats.length?'｜'+($('#jded').checked?'會扣庫存':'不扣庫存'):''}`;
+    $('#jsum').innerHTML=`材料成本約 ${esc(jn(cost))}${unk?`（有 ${unk} 項沒成本資料）`:''}｜預估利潤 <b>${esc(jn(price-cost))}</b>${st.mats.length?'｜'+($('#jded').checked&&st.mats.some(m=>m.itemId)?(st.mats.some(m=>!m.itemId)?'庫存品項會扣，自訂的只算成本':'會扣庫存'):'不扣庫存'):''}`;
   };
   $('#jf').addEventListener('click',e=>{
     const t=e.target.closest('[data-t]');if(t){const v=t.dataset.t;st.types.has(v)?st.types.delete(v):st.types.add(v);draw();return}
     const c=e.target.closest('[data-c]');if(c){st.ctype=st.ctype===c.dataset.c?'':c.dataset.c;$('#jf').ref.value='';draw();return}
     const rf=e.target.closest('[data-ref]');if(rf){const i=$('#jf').ref;i.value=i.value.trim()===rf.dataset.ref?'':rf.dataset.ref;drawRef();return}
+    const cs=e.target.closest('[data-csrc]');if(cs){const m=st.mats[Number(cs.dataset.ck)];m.src=(m.src||'').trim()===cs.dataset.csrc?'':cs.dataset.csrc;draw();return}
+    const ca=e.target.closest('[data-cadd]');if(ca){addC(ca.dataset.cadd,ca.dataset.ccost);return}
     const p=e.target.closest('[data-p]');if(p){st.pay=p.dataset.p;draw();return}
     const r=e.target.closest('[data-rm]');if(r){st.mats.splice(Number(r.dataset.rm),1);draw();return}
     const a=e.target.closest('[data-add]');if(a){const i=S.items.find(x=>x.id===a.dataset.add);if(i&&!st.mats.some(m=>m.itemId===i.id))st.mats.push({itemId:i.id,name:i.name,unit:i.unit,stock:avail(i),cost:i.cost,qty:1});$('#jq').value='';$('#jpick').hidden=true;draw()}
   });
-  $('#jf').addEventListener('input',e=>{const q=e.target.dataset.q;if(q!=null){st.mats[Number(q)].qty=e.target.value;sum()}else if(e.target.dataset.mcost!=null){const v=e.target.value;st.mats[Number(e.target.dataset.mcost)].cost=v===''?null:Number(v);sum()}else if(e.target.name==='price')sum();else if(e.target.name==='ref')drawRef();else if(e.target.name==='note')syncNote()});
+  const addC=(n,cost)=>{const x=splitC(n||'');st.mats.push({itemId:'',name:x.name,src:x.src,unit:'',stock:null,cost:cost?Number(cost):null,qty:1});$('#jq').value='';$('#jpick').hidden=true;draw();const k=st.mats.length-1,el=dlg.querySelector(x.name?`[data-mcost="${k}"]`:`[data-cn="${k}"]`);if(el)el.focus()};
+  $('#jcus').onclick=()=>addC($('#jq').value.trim());
+  $('#jf').addEventListener('input',e=>{const cd=e.target.dataset;if(cd.cn!=null){st.mats[Number(cd.cn)].name=e.target.value;return}if(cd.cs!=null){st.mats[Number(cd.cs)].src=e.target.value;return}const q=e.target.dataset.q;if(q!=null){st.mats[Number(q)].qty=e.target.value;sum()}else if(e.target.dataset.mcost!=null){const v=e.target.value;st.mats[Number(e.target.dataset.mcost)].cost=v===''?null:Number(v);sum()}else if(e.target.name==='price')sum();else if(e.target.name==='ref')drawRef();else if(e.target.name==='note')syncNote()});
   /* 直接打在備註也會自動帶到欄位 */
   let ld='',lb='';const syncNote=()=>{const f=$('#jf'),n=f.note.value,d=(findDisc(n)||{}).v||'',b=biteOf(n);if(d!==ld){f.disc.value=d;ld=d}if(b!==lb){f.bite.value=b;lb=b}};
   $('#jTadd').onclick=()=>{const v=$('#jTnew').value.trim();if(v){if(!allT.includes(v))allT.push(v);st.types.add(v);$('#jTnew').value='';draw()}};
@@ -581,19 +605,24 @@ function newJob(old){
     const q=e.target.value.trim().toLowerCase();const box=$('#jpick');
     if(!q){box.hidden=true;return}
     const res=S.items.filter(i=>q.split(/\s+/).every(t=>(i._h||(i._h=hay(i))).includes(t))).slice(0,8);
-    box.hidden=false;box.innerHTML=res.length?res.map(i=>`<button type="button" data-add="${esc(i.id)}"${$('#jded').checked&&!(avail(i)>0)?' disabled':''}><span>${esc(i.name)}</span><span style="color:var(--mute)">${i.stock==null?'未盤點':'庫存 '+esc(avail(i))}</span></button>`).join(''):'<div style="padding:9px 11px;color:var(--mute)">找不到</div>';
+    box.hidden=false;box.innerHTML=res.length?res.map(i=>`<button type="button" data-add="${esc(i.id)}"${$('#jded').checked&&!(avail(i)>0)?' disabled':''}><span>${esc(i.name)}</span><span style="color:var(--mute)">${i.stock==null?'未盤點':'庫存 '+esc(avail(i))}</span></button>`).join(''):'<div style="padding:9px 11px;color:var(--mute)">庫存裡找不到</div>';
+    const raw=e.target.value.trim(),pc=pastC().filter(x=>q.split(/\s+/).every(t=>x.n.toLowerCase().includes(t))).slice(0,5);
+    box.innerHTML+=pc.map(x=>`<button type="button" data-cadd="${esc(x.n)}" data-ccost="${esc(x.cost==null?'':x.cost)}"><span>${esc(x.n)}</span><span style="color:var(--mute)">自訂${x.cost?'，'+esc(jn(x.cost)):''}</span></button>`).join('')+(pc.some(x=>x.n===raw)?'':`<button type="button" data-cadd="${esc(raw)}"><span>＋ 自訂「${esc(raw)}」</span><span style="color:var(--mute)">只算成本</span></button>`);
   });
   $('#jf').onsubmit=async e=>{
     e.preventDefault();const f=e.target,b=$('#jsub');$('#jerr').textContent='';
     if(!st.types.size){$('#jerr').textContent='請至少選一種工作類型';return}
+    if(st.mats.some(m=>!m.itemId&&!cleanC(m.name)&&(cleanC(m.src)||m.cost))){$('#jerr').textContent='自訂材料請填名稱';return}
+    if(st.mats.some(m=>!m.itemId&&!cleanC(m.name))){st.mats=st.mats.filter(m=>m.itemId||cleanC(m.name));draw()}
+    {const nc=st.mats.find(m=>!m.itemId&&(m.cost==null||isNaN(m.cost)));if(nc){$('#jerr').textContent=`「${cleanC(nc.name)}」還沒填單位成本，利潤會算錯。不用錢請填 0`;return}}
     for(const m of st.mats)if(!(Number(m.qty)>0)){$('#jerr').textContent='材料數量要大於 0';return}
-    const deduct=$('#jded').checked;
+    const own=st.mats.filter(m=>m.itemId),cus=st.mats.filter(m=>!m.itemId),deduct=$('#jded').checked&&(own.length>0||!cus.length);
     if(old&&!st.saved&&!st.voided&&snap()===st.snap){dlg.close();toast('沒有修改');return}
-    if(deduct){const un=st.mats.find(m=>!m.itemId);if(un){$('#jerr').textContent=`「${un.name}」沒有連到庫存品項，不能扣庫存。請移除後重新搜尋加入，或取消「扣庫存」`;return}const bad=st.mats.find(m=>m.stock==null||m.stock<Number(m.qty));if(bad){$('#jerr').textContent=`「${bad.name}」${bad.stock==null?'還沒盤點':'庫存只有 '+bad.stock}，不能扣庫存。請先盤點，或取消「扣庫存」`;return}}
+    if(deduct){const bad=own.find(m=>m.stock==null||m.stock<Number(m.qty));if(bad){$('#jerr').textContent=`「${bad.name}」${bad.stock==null?'還沒盤點':'庫存只有 '+bad.stock}，不能扣庫存。請先盤點，或取消「扣庫存」`;return}}
     b.disabled=true;
     const job={types:[...st.types],model:f.model.value,year:f.year.value,ctype:st.ctype,ref:hasRef(st.ctype)?f.ref.value.trim():'',price:f.price.value,pay:st.pay,date:f.date.value,note:packNote(f.note.value,f.disc.value,f.bite.value)};
-    if(deduct)job.mats=st.mats.map(m=>({itemId:m.itemId,qty:Number(m.qty)}));
-    else Object.assign(job,{history:true,key:jkey,hmats:st.mats.map(m=>({name:m.name,qty:Number(m.qty),unit:m.unit||'',cost:m.cost||0}))});
+    if(deduct){job.mats=own.map(m=>({itemId:m.itemId,qty:Number(m.qty)}));if(cus.length)job.note=[...cus.map(tokC),job.note].filter(Boolean).join('；')}
+    else Object.assign(job,{history:true,key:jkey,hmats:st.mats.map(m=>({name:m.itemId?m.name:fullC(m),qty:Number(m.qty),unit:m.unit||'',cost:m.cost||0}))});
     const send=async body=>{let d;try{d=await api(body)}catch(x){d={ok:false,error:'連線失敗'}}return d};
     const fail=(d,extra)=>{$('#jerr').textContent=(extra||'')+(d.error==='pin'?'登入已失效，請重新登入':d.error||'儲存失敗');b.disabled=false};
     /* 庫存不夠重扣時（例如舊的用掉最後一隻），先作廢加回再存；其他情況先存新的，失敗也不會弄丟舊的 */
@@ -602,14 +631,14 @@ function newJob(old){
     let d=st.saved;
     if(!d){d=await send({mat:'jobSave',job});if(!d.ok)return fail(d,st.voided?'舊的已作廢，但新的還沒存好。請不要關掉，再按一次儲存：':'');if(old)st.saved=d}
     if(old&&!st.voided){const v=await send({mat:'jobVoid',id:old.id});if(!v.ok)return fail(v,'新的已存好，但舊的還沒作廢。請再按一次儲存：');st.voided=true}
-    dlg.close();showJobMonth(job.date);toast((old?'已修改，日期 ':'已記在 ')+job.date.replace(/-/g,'/')+(deduct?'':'，未扣庫存')+(d.unknownCost?`（${d.unknownCost} 項材料沒成本，利潤可能偏高）`:''));S.tab='jobs';await load(false);
+    dlg.close();showJobMonth(job.date);toast((old?'已修改，日期 ':'已記在 ')+job.date.replace(/-/g,'/')+(deduct||!own.length&&cus.length?'':'，未扣庫存')+(d.unknownCost?`（${d.unknownCost} 項材料沒成本，利潤可能偏高）`:''));S.tab='jobs';await load(false);
   };
-  const snap=()=>{const f=$('#jf');return JSON.stringify([[...st.types],st.ctype,st.pay,$('#jded').checked,...['model','year','ref','price','date','note','disc','bite'].map(k=>f[k].value.trim()),st.mats.map(m=>[m.itemId,m.name,Number(m.qty),m.cost])])};
+  const snap=()=>{const f=$('#jf');return JSON.stringify([[...st.types],st.ctype,st.pay,$('#jded').checked,...['model','year','ref','price','date','note','disc','bite'].map(k=>f[k].value.trim()),st.mats.map(m=>[m.itemId,m.name,m.src||'',Number(m.qty),m.cost])])};
   if(old){
     const f=$('#jf');old.types.forEach(t=>st.types.add(t));st.ctype=old.ctype||'';st.pay=old.pay||'現金';
     f.model.value=old.model||'';f.year.value=old.year||'';f.ref.value=old.ref||'';f.price.value=old.price;f.date.value=old.date;f.note.value=noteRest(old.note);syncNote();f.disc.value=discOf(old.note)||'';f.bite.value=biteOf(old.note);
-    $('#jded').checked=oldDed&&(old.mats.length>0||old.date.slice(0,7)===today.slice(0,7));
-    st.mats=old.mats.map(m=>{const i=S.items.find(x=>m.itemId?x.id===m.itemId:x.name===m.name);return{itemId:i?i.id:'',name:m.name,unit:m.unit||'',stock:avail(i),cost:m.cost,qty:m.qty}});
+    $('#jded').checked=oldDed&&(old.mats.some(m=>m.itemId)||old.date.slice(0,7)===today.slice(0,7));
+    st.mats=old.mats.map(m=>{const i=S.items.find(x=>m.itemId?x.id===m.itemId:x.name===m.name);const x=splitC(m.name);return{itemId:i?i.id:'',name:i?m.name:x.name,src:i?'':x.src,unit:m.unit||'',stock:avail(i),cost:m.cost,qty:m.qty}});
   }
   draw();
   if(old)st.snap=snap();
@@ -691,7 +720,7 @@ function quickEntry(){
   <div class="acts"><button class="btn pri" id="qgo" style="flex:1;min-height:44px">解析</button></div>
   <div id="qres"></div></div>`);
   let banner='';
-  const sumHtml=j=>{const deduct=$('#qd').checked;const mats=j.mats.filter(m=>!blankMat(m));const unmatched=mats.some(m=>!m.itemId&&!m.free);const eff=deduct&&!mats.some(m=>m.free)&&!unmatched;let cost=0,unk=0;mats.forEach(m=>{const it=S.items.find(x=>x.id===m.itemId);const c=m.free?Number(m.cost):(it&&it.cost!=null?it.cost:null);if(c==null||isNaN(c)||!c)unk++;cost+=(c||0)*(Number(m.qty)||0)});j.cost=cost;j.eff=eff;const d=discOf(j.note),bt=biteOf(j.note);return `${d||bt?`<b>${[d?'便宜 '+esc(d.toLocaleString('en-US')):'',bt?'齒號 '+esc(bt):''].filter(Boolean).join('｜')}</b><br>`:''}材料成本約 ${esc(jn(cost))}${unk?`（${unk} 項沒成本）`:''}｜利潤 <b>${esc(jn((Number(j.price)||0)-cost))}</b>｜${eff?'會扣庫存':'<span style="color:var(--mute)">不扣庫存'+(deduct&&(unmatched||j.mats.some(m=>m.free))?'（有材料沒對到庫存）':'')+'</span>'}`};
+  const sumHtml=j=>{const deduct=$('#qd').checked;const mats=j.mats.filter(m=>!blankMat(m));const unmatched=mats.some(m=>!m.itemId&&!m.free);const eff=deduct&&!unmatched&&(mats.some(m=>m.itemId)||!mats.some(m=>m.free));let cost=0,unk=0;mats.forEach(m=>{const it=S.items.find(x=>x.id===m.itemId);const c=m.free?Number(m.cost):(it&&it.cost!=null?it.cost:null);if(c==null||isNaN(c)||(m.free?String(m.cost).trim()==='':!c))unk++;cost+=(c||0)*(Number(m.qty)||0)});j.cost=cost;j.eff=eff;const d=discOf(j.note),bt=biteOf(j.note);return `${d||bt?`<b>${[d?'便宜 '+esc(d.toLocaleString('en-US')):'',bt?'齒號 '+esc(bt):''].filter(Boolean).join('｜')}</b><br>`:''}材料成本約 ${esc(jn(cost))}${unk?`（${unk} 項沒成本）`:''}｜利潤 <b>${esc(jn((Number(j.price)||0)-cost))}</b>｜${eff?(mats.some(m=>m.free)?'庫存品項會扣，自訂的只算成本':'會扣庫存'):'<span style="color:var(--mute)">不扣庫存'+(deduct&&unmatched?'（有材料還沒選）':'')+'</span>'}`};
   const draw=()=>{
     $('#qres').innerHTML=(banner?`<div role="status" style="position:sticky;top:0;z-index:5;background:#1b7f3b;color:#fff;border-radius:10px;padding:12px;margin:10px 0;font-weight:600">${esc(banner)}</div>`:'')+jobs.map((j,k)=>{
       if(j.done)return `<div class="card-q" data-k="${k}" style="border:2px solid #1b7f3b;border-radius:10px;padding:10px;margin:10px 0"><b style="color:#1b7f3b">✅ 已入帳</b>　${esc(j.doneMsg)}</div>`;
@@ -702,9 +731,9 @@ function quickEntry(){
       <div class="two"><label class="fld">客人類型<select data-f="ctype"><option value="">（不填）</option>${[...new Set([...CTYPES,...S.jobs.map(x=>x.ctype),j.ctype].filter(Boolean))].map(c=>`<option${c===j.ctype?' selected':''}>${esc(c)}</option>`).join('')}</select></label>${hasRef(j.ctype)?`<label class="fld">${esc(j.ctype==='介紹'?'介紹人':j.ctype+'名稱')}<input type="text" data-f="ref" maxlength="30" value="${esc(j.ref)}" autocomplete="off"></label>`:'<span></span>'}</div>
       ${hasRef(j.ctype)?`<div class="opts" data-refs style="margin:6px 0">${refChips(j.ctype,j.ref)}</div>`:''}
       ${j.mats.map((m,i)=>{
-        return `<div style="margin:6px 0;font-size:.85rem">${m.added?(m.free?`<input type="text" data-mt="${i}" value="${esc(m.txt)}" placeholder="材料名稱" aria-label="材料名稱" style="width:100%;margin-bottom:3px">`:'<div style="color:var(--mute)">加選的材料（在下面搜尋）</div>'):`<div style="color:var(--mute)">「${esc(m.txt)}」</div>`}<div class="mrow" style="grid-template-columns:1fr 70px auto"><select data-mi="${i}"><option value="">${m.itemId?'—換一個—':'（請選庫存品項）'}</option>${[...new Set([m.itemId,...m.cands].filter(Boolean))].map(id=>{const it=S.items.find(x=>x.id===id);return it?`<option value="${esc(id)}"${id===m.itemId?' selected':''}>${esc(it.name)}（庫存${it.stock==null?'?':esc(it.stock)}，${it.cost?esc(nt(it.cost)):'無成本'}）</option>`:''}).join('')}<option value="__free"${m.free?' selected':''}>只記文字，不連庫存</option></select><input type="number" step="any" min="0" data-mq="${i}" value="${esc(m.qty)}"><button type="button" class="btn sm" data-mr="${i}">移除</button></div>
+        return `<div style="margin:6px 0;font-size:.85rem">${m.added?(m.free?`<input type="text" data-mt="${i}" value="${esc(m.txt)}" placeholder="材料名稱" aria-label="材料名稱" style="width:100%;margin-bottom:3px">`:'<div style="color:var(--mute)">加選的材料（在下面搜尋）</div>'):`<div style="color:var(--mute)">「${esc(m.txt)}」</div>`}<div class="mrow" style="grid-template-columns:1fr 70px auto"><select data-mi="${i}"><option value="">${m.itemId?'—換一個—':'（請選庫存品項）'}</option>${[...new Set([m.itemId,...m.cands].filter(Boolean))].map(id=>{const it=S.items.find(x=>x.id===id);return it?`<option value="${esc(id)}"${id===m.itemId?' selected':''}>${esc(it.name)}（庫存${it.stock==null?'?':esc(it.stock)}，${it.cost?esc(nt(it.cost)):'無成本'}）</option>`:''}).join('')}<option value="__free"${m.free?' selected':''}>自訂材料（不在庫存）</option></select><input type="number" step="any" min="0" data-mq="${i}" value="${esc(m.qty)}"><button type="button" class="btn sm" data-mr="${i}">移除</button></div>
         <input type="search" data-ms="${i}" placeholder="搜尋庫存…" style="width:100%;margin-top:3px"><div class="pick" data-mp="${i}" hidden></div>
-        ${m.free?`<label class="fld">單位成本（NT$）<input type="number" inputmode="numeric" data-mc="${i}" value="${esc(m.cost)}"></label>`:''}</div>`}).join('')}
+        ${m.free?`<label class="fld">跟誰拿／誰代工<input type="text" data-mw="${i}" maxlength="30" value="${esc(m.src||'')}" placeholder="可不填"></label>${srcChips(i,m.src)}<label class="fld">單位成本（NT$）<input type="number" inputmode="numeric" data-mc="${i}" value="${esc(m.cost)}"></label>`:''}</div>`}).join('')}
       <button type="button" class="btn" data-ma="${k}" style="width:100%;margin:4px 0 8px">＋ 再加一種材料</button>
       <label class="fld">備註<input type="text" data-f="note" value="${esc(j.note)}"></label>
       <div style="font-size:.85rem;margin:6px 0" data-sum="${k}">${sumHtml(j)}</div>
@@ -718,15 +747,18 @@ function quickEntry(){
     if(!j.price&&j.price!==0){j.err='請填收費';return false}
     const types=j.types.length?j.types:['複製鑰匙'];
     j.mats=j.mats.filter(m=>!blankMat(m));
-    if(j.mats.some(m=>m.free&&!m.txt.trim())){j.err='「只記文字」的材料請填名稱';return false}
+    if(j.mats.some(m=>m.free&&!m.txt.trim())){j.err='自訂材料請填名稱';return false}
+    {const nc=j.mats.find(m=>m.free&&String(m.cost).trim()==='');if(nc){j.err=`「${nc.txt}」還沒填單位成本，利潤會算錯。不用錢請填 0`;return false}}
     if(j.mats.some(m=>!(Number(m.qty)>0))){j.err='材料數量要大於 0';return false}
     const unmatched=j.mats.filter(m=>!m.itemId&&!m.free);
-    if(unmatched.length){j.err='還有材料沒選品項：「'+unmatched[0].txt+'」（可選「只記文字」）';return false}
-    const deduct=$('#qd').checked&&!j.mats.some(m=>m.free);
+    if(unmatched.length){j.err='還有材料沒選品項：「'+unmatched[0].txt+'」（不在庫存的可選「自訂材料」）';return false}
+    const deduct=$('#qd').checked&&(j.mats.some(m=>m.itemId)||!j.mats.some(m=>m.free));
     const base={types,model:j.model,year:j.year,ctype:j.ctype,ref:hasRef(j.ctype)?(j.ref||'').trim():'',price:j.price,pay:j.pay,date:j.date,note:j.note};
     let job;
+    const qc=m=>({name:m.txt,src:m.src,qty:m.qty,cost:m.cost}),fr=j.mats.filter(m=>m.free);
+    if(deduct&&fr.length)base.note=[...fr.map(m=>tokC(qc(m))),base.note].filter(Boolean).join('；');
     if(deduct)job=Object.assign(base,{mats:j.mats.filter(m=>m.itemId).map(m=>({itemId:m.itemId,qty:Number(m.qty)}))});
-    else job=Object.assign(base,{history:true,key:'q'+Date.now().toString(36)+k,hmats:j.mats.map(m=>{const it=S.items.find(x=>x.id===m.itemId);return{name:m.free?m.txt:it.name,qty:Number(m.qty)||1,unit:it?it.unit:'',cost:m.free?(Number(m.cost)||0):(it&&it.cost||0)}})});
+    else job=Object.assign(base,{history:true,key:'q'+Date.now().toString(36)+k,hmats:j.mats.map(m=>{const it=S.items.find(x=>x.id===m.itemId);return{name:m.free?fullC(qc(m)):it.name,qty:Number(m.qty)||1,unit:it?it.unit:'',cost:m.free?(Number(m.cost)||0):(it&&it.cost||0)}})});
     let d;try{d=await api({mat:'jobSave',job})}catch(x){d={ok:false,error:'連線失敗（先別重按，請到「工作」分頁確認有沒有記上）'}}
     if(!d.ok){j.err=d.error==='pin'?'登入已失效，請重新登入':d.error;return false}
     showJobMonth(j.date);j.done=true;j.doneMsg=`${j.date} ${j.model||''} 收 ${jn(Number(j.price))}｜成本 ${jn(j.cost||0)}｜利潤 ${jn((Number(j.price)||0)-(j.cost||0))}｜${deduct?'已扣庫存':'未扣庫存'}`;return true;
@@ -737,6 +769,7 @@ function quickEntry(){
     if(t.dataset.save!=null){const k=Number(t.dataset.save);t.disabled=true;if(await save(k)){banner='✅ 已入帳：'+(jobs[k].model||'')+' '+jn(Number(jobs[k].price));toast('已入帳');try{navigator.vibrate&&navigator.vibrate(60)}catch(x){}await load(false);S.tab='jobs';draw();dlg.scrollTop=0;return}else t.disabled=false;draw();return}
     if(t.dataset.del!=null){jobs.splice(Number(t.dataset.del),1);draw();return}
     if(t.dataset.ref!=null){const j=jobs[Number(t.closest('.card-q').dataset.k)];j.ref=(j.ref||'').trim()===t.dataset.ref?'':t.dataset.ref;draw();return}
+    if(t.dataset.csrc!=null){const m=jobs[Number(t.closest('.card-q').dataset.k)].mats[Number(t.dataset.ck)];m.src=(m.src||'').trim()===t.dataset.csrc?'':t.dataset.csrc;draw();return}
     if(t.dataset.ma!=null){const k=Number(t.dataset.ma);jobs[k].mats.push({txt:'',qty:1,itemId:'',cands:[],free:false,cost:'',added:true});draw();const el=dlg.querySelector(`.card-q[data-k="${k}"] [data-ms="${jobs[k].mats.length-1}"]`);if(el)el.focus();return}
     if(t.dataset.mr!=null){const c=t.closest('.card-q');jobs[Number(c.dataset.k)].mats.splice(Number(t.dataset.mr),1);draw();return}
     if(t.id==='qall'){t.disabled=true;let n=0;for(let k=0;k<jobs.length;k++){if(!jobs[k].done&&await save(k))n++}banner='✅ 已入帳 '+n+' 筆';toast(banner);await load(false);draw();dlg.scrollTop=0;return}
@@ -748,6 +781,7 @@ function quickEntry(){
     const upd=()=>{const el=c.querySelector('[data-sum]');if(el)el.innerHTML=sumHtml(j)};
     if(t.dataset.f){const f=t.dataset.f;if(f==='types')j.types=t.value.split(/[、,]/).map(s=>s.trim()).filter(Boolean);else j[f]=t.value;if(f==='price'||f==='note')upd();if(f==='ref'){const b=c.querySelector('[data-refs]');if(b&&e.type==='input')b.innerHTML=refChips(j.ctype,j.ref)}if(f==='ctype'&&e.type==='change'){j.ref='';draw()}return}
     if(t.dataset.mq!=null){j.mats[Number(t.dataset.mq)].qty=t.value;upd();return}
+    if(t.dataset.mw!=null){j.mats[Number(t.dataset.mw)].src=t.value;return}
     if(t.dataset.mt!=null){j.mats[Number(t.dataset.mt)].txt=t.value;return}
     if(t.dataset.mc!=null){j.mats[Number(t.dataset.mc)].cost=t.value;upd();return}
     if(t.dataset.mi!=null&&e.type==='change'){const m=j.mats[Number(t.dataset.mi)];if(t.value==='__free'){m.free=true;m.itemId=''}else if(t.value){m.itemId=t.value;m.free=false;aliasSet(mkey(m.txt),t.value)}draw();return}
