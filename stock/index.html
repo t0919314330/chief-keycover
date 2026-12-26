@@ -457,8 +457,10 @@ function renderJobs(){
   const rev=okJobs.reduce((a,j)=>a+j.price,0),cost=okJobs.reduce((a,j)=>a+j.matCost,0),unpaid=okJobs.filter(j=>j.pay==='未收款').reduce((a,j)=>a+j.price,0);
   $('#stats').innerHTML=[[okJobs.length,'件數'],[jn(rev),'營收'],[jn(cost),'材料成本'],[jn(rev-cost),'利潤'],[jn(unpaid),'未收款']].map(([a,b])=>`<div class="stat"><b>${esc(a)}</b><span>${esc(b)}</span></div>`).join('');
   $('#brands').innerHTML=['全部',...Object.keys(tc).sort((a,b)=>tc[b]-tc[a])].map(t=>`<button class="chip" data-jtype="${esc(t)}" aria-pressed="${S.jtype===t}">${esc(t)}${t==='全部'?'':' '+tc[t]}</button>`).join('');
-  const list=inMonth.filter(j=>(S.jtype==='全部'||j.types.includes(S.jtype))&&(!q||[j.model,j.year,j.ctype,j.ref,j.note,j.types.join(' ')].join(' ').toLowerCase().includes(q)));
-  $('#count').innerHTML=`<select id="jm" aria-label="月份" style="width:auto;padding:4px 8px"><option value="all"${S.jmonth==='all'?' selected':''}>全部月份</option>${months.map(m=>`<option value="${m}"${S.jmonth===m?' selected':''}>${m}</option>`).join('')}</select> 　顯示 ${list.length} 筆`;
+  const nVoid=inMonth.length-okJobs.length;
+  const list=inMonth.filter(j=>(S.showVoid||j.status!=='作廢')&&(S.jtype==='全部'||j.types.includes(S.jtype))&&(!q||[j.model,j.year,j.ctype,j.ref,j.note,j.types.join(' ')].join(' ').toLowerCase().includes(q)));
+  $('#count').innerHTML=`<select id="jm" aria-label="月份" style="width:auto;padding:4px 8px"><option value="all"${S.jmonth==='all'?' selected':''}>全部月份</option>${months.map(m=>`<option value="${m}"${S.jmonth===m?' selected':''}>${m}</option>`).join('')}</select> 　顯示 ${list.length} 筆${nVoid?` 　<button type="button" class="btn sm" id="jsv">${S.showVoid?'隱藏':'顯示'}已作廢（${nVoid}）</button>`:''}`;
+  const sv=$('#jsv');if(sv)sv.onclick=()=>{S.showVoid=!S.showVoid;render()};
   $('#jm').onchange=e=>{S.jmonth=e.target.value;render()};
   $('#empty').hidden=list.length>0;
   $('#movs').innerHTML=list.map(j=>`<button class="job${j.status==='作廢'?' void':''}" data-job="${esc(j.id)}">
@@ -478,7 +480,8 @@ function openJob(id){
   ${j.mats.length?`<h3 style="font-size:.9rem;margin:10px 0 4px">用到的材料</h3>`+j.mats.map(m=>`<div class="fit">${esc(m.name)} × ${esc(m.qty)} ${esc(m.unit||'')}${m.cost!=null?'（成本 '+esc(jn(m.cost))+'）':'（無成本資料）'}</div>`).join(''):''}
   ${j.note?`<pre class="nt">${esc(j.note)}</pre>`:''}
   <p class="err" id="jerr" role="alert"></p>
-  ${voided?'':`<div class="acts">${j.pay==='未收款'?'<button class="btn pri" data-pay="現金">已收現金</button><button class="btn pri" data-pay="轉帳">已收轉帳</button>':''}<button class="btn" id="jvoid">作廢這筆</button></div>`}</div>`);
+  ${voided?'':`<div class="acts">${j.pay==='未收款'?'<button class="btn pri" data-pay="現金">已收現金</button><button class="btn pri" data-pay="轉帳">已收轉帳</button>':''}<button class="btn pri" id="jedit">編輯</button><button class="btn" id="jvoid">作廢這筆</button></div>`}</div>`);
+  const eb=$('#jedit');if(eb)eb.onclick=()=>newJob(j);
   const call=async(body,msg)=>{let d;try{d=await api(body)}catch(x){d={ok:false,error:'連線失敗'}}
     if(!d.ok){$('#jerr').textContent=d.error==='pin'?'登入已失效，請重新登入':d.error;return}
     dlg.close();toast(msg);await load(false)};
@@ -495,7 +498,8 @@ function refChips(c,cur){
   return show.slice(0,30).map(n=>`<button type="button" class="opt" data-ref="${esc(n)}" aria-pressed="${n===cur}">${esc(n)}</button>`).join('')||(cur?'<span style="color:var(--mute);font-size:.8rem">新名稱，存好後下次就能直接選</span>':'');
 }
 function showJobMonth(d){S.lastDate=d;S.jmonth=d.slice(0,7);S.jtype='全部';S.q='';$('#q').value=''}
-function newJob(){
+/* old 有值＝編輯：存成新的一筆並把舊的作廢（舊的扣過庫存會先加回） */
+function newJob(old){
   const st={types:new Set(),ctype:'',pay:'現金',mats:[]},jkey='n'+Date.now().toString(36);
   const allT=[...JTYPES,...new Set(S.jobs.flatMap(j=>j.types).filter(t=>!JTYPES.includes(t)))];
   const allC=[...CTYPES,...new Set(S.jobs.map(j=>j.ctype).filter(c=>c&&!CTYPES.includes(c)))];
@@ -504,7 +508,9 @@ function newJob(){
   /* 正在看舊月份＝補記：沿用上一筆日期，沒有就留空必填，避免誤記成今天 */
   const past=S.tab==='jobs'&&S.jmonth!=='all'&&S.jmonth!==today.slice(0,7);
   const dday=!past?today:(S.lastDate||'').startsWith(S.jmonth)?S.lastDate:'';
-  openDlg(`<div class="dh"><h2>記一筆工作</h2><button class="btn sm" data-close>取消</button></div><div class="db"><form id="jf">
+  const oldDed=!!old&&!old.id.startsWith('hist-');
+  const avail=i=>{if(!i||i.stock==null)return null;return i.stock+(oldDed?old.mats.filter(m=>m.itemId===i.id).reduce((a,m)=>a+Number(m.qty||0),0):0)};
+  openDlg(`<div class="dh"><h2>${old?'編輯這筆工作':'記一筆工作'}</h2><button class="btn sm" data-close>取消</button></div><div class="db"><form id="jf">
   <div class="sec">工作類型（可多選）</div><div class="opts" id="jT"></div>
   <div class="row"><input type="text" id="jTnew" placeholder="其他類型…" maxlength="20"><button class="btn" type="button" id="jTadd">加入</button></div>
   <div class="two"><label class="fld">車型<input name="model" type="text" list="jmodels" placeholder="例：Toyota Camry" maxlength="40" autocomplete="off"></label>
@@ -521,13 +527,13 @@ function newJob(){
   <div class="sum" id="jsum"></div>
   <label class="fld">備註<input name="note" type="text" maxlength="200"></label>
   <p class="err" id="jerr" role="alert"></p>
-  <div class="acts"><button class="btn pri" id="jsub" style="flex:1;min-height:46px">儲存這筆工作</button></div></form></div>`);
+  <div class="acts"><button class="btn pri" id="jsub" style="flex:1;min-height:46px">${old?'儲存修改':'儲存這筆工作'}</button></div></form></div>`);
   const draw=()=>{
     $('#jT').innerHTML=allT.map(t=>`<button type="button" class="opt" data-t="${esc(t)}" aria-pressed="${st.types.has(t)}">${esc(t)}</button>`).join('');
     $('#jC').innerHTML=allC.map(t=>`<button type="button" class="opt" data-c="${esc(t)}" aria-pressed="${st.ctype===t}">${esc(t)}</button>`).join('');
     $('#jP').innerHTML=PAYS.map(t=>`<button type="button" class="opt" data-p="${esc(t)}" aria-pressed="${st.pay===t}">${esc(t)}</button>`).join('');
     $('#jRefw').hidden=!hasRef(st.ctype);if(hasRef(st.ctype)){$('#jRefl').textContent=refLabel(st.ctype);drawRef()}
-    $('#jM').innerHTML=st.mats.map((m,k)=>`<div class="mrow"><span>${esc(m.name)}<br><small style="color:var(--mute)">${m.stock==null?'未盤點':'庫存 '+esc(m.stock)+' '+esc(m.unit)}</small></span><input type="number" inputmode="decimal" min="0" step="any" value="${esc(m.qty)}" data-q="${k}"><button type="button" class="btn sm" data-rm="${k}">移除</button></div>`).join('');
+    $('#jM').innerHTML=st.mats.map((m,k)=>`<div class="mrow"><span>${esc(m.name)}<br><small style="color:var(--mute)">${!m.itemId?'舊帳材料，沒連到庫存':m.stock==null?'未盤點':'庫存 '+esc(m.stock)+' '+esc(m.unit)}</small></span><input type="number" inputmode="decimal" min="0" step="any" value="${esc(m.qty)}" data-q="${k}"><button type="button" class="btn sm" data-rm="${k}">移除</button>${old&&!$('#jded').checked?`<label style="grid-column:1/-1;display:flex;gap:8px;align-items:center;font-size:.8rem;color:var(--mute)">單位成本 NT$<input type="number" inputmode="decimal" min="0" step="any" data-mcost="${k}" value="${esc(m.cost==null?'':m.cost)}" style="width:110px;padding:5px 8px"></label>`:''}</div>`).join('');
     sum();
   };
   const drawRef=()=>{$('#jRefs').innerHTML=refChips(st.ctype,$('#jf').ref.value)};
@@ -542,36 +548,51 @@ function newJob(){
     const rf=e.target.closest('[data-ref]');if(rf){const i=$('#jf').ref;i.value=i.value.trim()===rf.dataset.ref?'':rf.dataset.ref;drawRef();return}
     const p=e.target.closest('[data-p]');if(p){st.pay=p.dataset.p;draw();return}
     const r=e.target.closest('[data-rm]');if(r){st.mats.splice(Number(r.dataset.rm),1);draw();return}
-    const a=e.target.closest('[data-add]');if(a){const i=S.items.find(x=>x.id===a.dataset.add);if(i&&!st.mats.some(m=>m.itemId===i.id))st.mats.push({itemId:i.id,name:i.name,unit:i.unit,stock:i.stock,cost:i.cost,qty:1});$('#jq').value='';$('#jpick').hidden=true;draw()}
+    const a=e.target.closest('[data-add]');if(a){const i=S.items.find(x=>x.id===a.dataset.add);if(i&&!st.mats.some(m=>m.itemId===i.id))st.mats.push({itemId:i.id,name:i.name,unit:i.unit,stock:avail(i),cost:i.cost,qty:1});$('#jq').value='';$('#jpick').hidden=true;draw()}
   });
-  $('#jf').addEventListener('input',e=>{const q=e.target.dataset.q;if(q!=null){st.mats[Number(q)].qty=e.target.value;sum()}else if(e.target.name==='price')sum();else if(e.target.name==='ref')drawRef()});
+  $('#jf').addEventListener('input',e=>{const q=e.target.dataset.q;if(q!=null){st.mats[Number(q)].qty=e.target.value;sum()}else if(e.target.dataset.mcost!=null){const v=e.target.value;st.mats[Number(e.target.dataset.mcost)].cost=v===''?null:Number(v);sum()}else if(e.target.name==='price')sum();else if(e.target.name==='ref')drawRef()});
   $('#jTadd').onclick=()=>{const v=$('#jTnew').value.trim();if(v){if(!allT.includes(v))allT.push(v);st.types.add(v);$('#jTnew').value='';draw()}};
   $('#jTnew').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('#jTadd').click()}});
   $('#jq').addEventListener('keydown',e=>{if(e.key==='Enter')e.preventDefault()});
-  $('#jded').onchange=()=>{$('#jerr').textContent='';sum();$('#jq').dispatchEvent(new Event('input'))};
+  $('#jded').onchange=()=>{$('#jerr').textContent='';draw();$('#jq').dispatchEvent(new Event('input'))};
   $('#jq').addEventListener('input',e=>{
     const q=e.target.value.trim().toLowerCase();const box=$('#jpick');
     if(!q){box.hidden=true;return}
     const res=S.items.filter(i=>q.split(/\s+/).every(t=>(i._h||(i._h=hay(i))).includes(t))).slice(0,8);
-    box.hidden=false;box.innerHTML=res.length?res.map(i=>`<button type="button" data-add="${esc(i.id)}"${$('#jded').checked&&(i.stock==null||i.stock<=0)?' disabled':''}><span>${esc(i.name)}</span><span style="color:var(--mute)">${i.stock==null?'未盤點':'庫存 '+esc(i.stock)}</span></button>`).join(''):'<div style="padding:9px 11px;color:var(--mute)">找不到</div>';
+    box.hidden=false;box.innerHTML=res.length?res.map(i=>`<button type="button" data-add="${esc(i.id)}"${$('#jded').checked&&!(avail(i)>0)?' disabled':''}><span>${esc(i.name)}</span><span style="color:var(--mute)">${i.stock==null?'未盤點':'庫存 '+esc(avail(i))}</span></button>`).join(''):'<div style="padding:9px 11px;color:var(--mute)">找不到</div>';
   });
   $('#jf').onsubmit=async e=>{
     e.preventDefault();const f=e.target,b=$('#jsub');$('#jerr').textContent='';
     if(!st.types.size){$('#jerr').textContent='請至少選一種工作類型';return}
     for(const m of st.mats)if(!(Number(m.qty)>0)){$('#jerr').textContent='材料數量要大於 0';return}
     const deduct=$('#jded').checked;
-    if(deduct){const bad=st.mats.find(m=>m.stock==null||m.stock<Number(m.qty));if(bad){$('#jerr').textContent=`「${bad.name}」${bad.stock==null?'還沒盤點':'庫存只有 '+bad.stock}，不能扣庫存。請先盤點，或取消「扣庫存」`;return}}
+    if(old&&!st.saved&&!st.voided&&snap()===st.snap){dlg.close();toast('沒有修改');return}
+    if(deduct){const un=st.mats.find(m=>!m.itemId);if(un){$('#jerr').textContent=`「${un.name}」沒有連到庫存品項，不能扣庫存。請移除後重新搜尋加入，或取消「扣庫存」`;return}const bad=st.mats.find(m=>m.stock==null||m.stock<Number(m.qty));if(bad){$('#jerr').textContent=`「${bad.name}」${bad.stock==null?'還沒盤點':'庫存只有 '+bad.stock}，不能扣庫存。請先盤點，或取消「扣庫存」`;return}}
     b.disabled=true;
     const job={types:[...st.types],model:f.model.value,year:f.year.value,ctype:st.ctype,ref:hasRef(st.ctype)?f.ref.value.trim():'',price:f.price.value,pay:st.pay,date:f.date.value,note:f.note.value};
     if(deduct)job.mats=st.mats.map(m=>({itemId:m.itemId,qty:Number(m.qty)}));
     else Object.assign(job,{history:true,key:jkey,hmats:st.mats.map(m=>({name:m.name,qty:Number(m.qty),unit:m.unit||'',cost:m.cost||0}))});
-    let d;try{d=await api({mat:'jobSave',job})}catch(x){d={ok:false,error:'連線失敗'}}
-    if(!d.ok){$('#jerr').textContent=d.error==='pin'?'登入已失效，請重新登入':d.error;b.disabled=false;return}
-    dlg.close();showJobMonth(job.date);toast('已記在 '+job.date.replace(/-/g,'/')+(deduct?'':'，未扣庫存')+(d.unknownCost?`（${d.unknownCost} 項材料沒成本，利潤可能偏高）`:''));S.tab='jobs';await load(false);
+    const send=async body=>{let d;try{d=await api(body)}catch(x){d={ok:false,error:'連線失敗'}}return d};
+    const fail=(d,extra)=>{$('#jerr').textContent=(extra||'')+(d.error==='pin'?'登入已失效，請重新登入':d.error||'儲存失敗');b.disabled=false};
+    /* 庫存不夠重扣時（例如舊的用掉最後一隻），先作廢加回再存；其他情況先存新的，失敗也不會弄丟舊的 */
+    const need=old&&oldDed&&deduct&&st.mats.some(m=>{const i=S.items.find(x=>x.id===m.itemId);return i&&i.stock<Number(m.qty)});
+    if(need&&!st.voided&&!st.saved){const v=await send({mat:'jobVoid',id:old.id});if(!v.ok)return fail(v,'還沒修改：');st.voided=true}
+    let d=st.saved;
+    if(!d){d=await send({mat:'jobSave',job});if(!d.ok)return fail(d,st.voided?'舊的已作廢，但新的還沒存好。請不要關掉，再按一次儲存：':'');if(old)st.saved=d}
+    if(old&&!st.voided){const v=await send({mat:'jobVoid',id:old.id});if(!v.ok)return fail(v,'新的已存好，但舊的還沒作廢。請再按一次儲存：');st.voided=true}
+    dlg.close();showJobMonth(job.date);toast((old?'已修改，日期 ':'已記在 ')+job.date.replace(/-/g,'/')+(deduct?'':'，未扣庫存')+(d.unknownCost?`（${d.unknownCost} 項材料沒成本，利潤可能偏高）`:''));S.tab='jobs';await load(false);
   };
+  const snap=()=>{const f=$('#jf');return JSON.stringify([[...st.types],st.ctype,st.pay,$('#jded').checked,...['model','year','ref','price','date','note'].map(k=>f[k].value.trim()),st.mats.map(m=>[m.itemId,m.name,Number(m.qty),m.cost])])};
+  if(old){
+    const f=$('#jf');old.types.forEach(t=>st.types.add(t));st.ctype=old.ctype||'';st.pay=old.pay||'現金';
+    f.model.value=old.model||'';f.year.value=old.year||'';f.ref.value=old.ref||'';f.price.value=old.price;f.date.value=old.date;f.note.value=old.note||'';
+    $('#jded').checked=oldDed&&(old.mats.length>0||old.date.slice(0,7)===today.slice(0,7));
+    st.mats=old.mats.map(m=>{const i=S.items.find(x=>m.itemId?x.id===m.itemId:x.name===m.name);return{itemId:i?i.id:'',name:m.name,unit:m.unit||'',stock:avail(i),cost:m.cost,qty:m.qty}});
+  }
   draw();
+  if(old)st.snap=snap();
 }
-$('#bJob').onclick=newJob;
+$('#bJob').onclick=()=>newJob();
 /* ---------- 快速記（貼文字 → 拆成工作 → 確認後入帳） ---------- */
 const hw=s=>String(s||'').replace(/[Ａ-Ｚａ-ｚ０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/[：]/g,':').replace(/[，]/g,',').replace(/　/g,' ').replace(/×/g,'x');
 const QT=[[/複製|複制/,'複製鑰匙'],[/無樣|无样|全丟|全丢/,'鑰匙全丟'],[/開鎖|開門|开锁/,'開門'],[/鎖頭/,'鎖頭維修'],[/方向盤鎖|ELV/i,'方向盤鎖維修'],[/EIS|防盜電腦|防盜/i,'防盜電腦維修'],[/引擎電腦|ECU/i,'引擎電腦維修'],[/換殼|修鑰匙|換電池|修理/,'鑰匙維修／更換']];
