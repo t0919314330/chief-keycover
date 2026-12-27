@@ -155,7 +155,7 @@ if(!pin)try{const r=JSON.parse(localStorage.getItem('mpinr')||'null');if(r&&r.p&
 /* 用當地日期：toISOString 是格林威治時間，台灣早上 8 點前會差一天 */
 function localDay(){return new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10)}
 const S={items:[],moves:[],jobs:[],rate:5,tab:'all',brand:'全部',q:'',sort:'name',jmonth:localDay().slice(0,7),jtype:'全部'};
-const JTYPES=['智能鑰匙複製','智能鑰匙全丟','智能鑰匙維修','遙控鑰匙複製','遙控鑰匙全丟','遙控鑰匙維修','機械鑰匙複製','機械鑰匙全丟','更換鑰匙外殼','更換充電電池','晶片無樣','複製鑰匙','鑰匙全丟','方向盤鎖維修','鎖頭維修','防盜電腦維修','引擎電腦維修'];
+const JTYPES=['智能鑰匙複製','智能鑰匙全丟','智能鑰匙維修','遙控鑰匙複製','遙控鑰匙全丟','遙控鑰匙維修','機械鑰匙複製','機械鑰匙全丟','更換鑰匙外殼','更換充電電池','晶片無樣','複製鑰匙','鑰匙全丟','方向盤鎖維修','鎖頭維修','防盜電腦維修','引擎電腦維修','車馬費'];
 const CTYPES=['車行','保養廠','當舖','鎖店','同行','黑人','一般客','介紹'];
 const PAYS=['現金','轉帳','未收款'];
 const KIND={opening:'期初',in:'進貨',out:'使用',count:'盤點',history:'歷史',delete:'刪除'};
@@ -857,6 +857,7 @@ function parseQuick(text){
     if(!shop)for(const t of toks){const x=t.match(/^(.{1,12}?)(保養廠|車行|當舖|當鋪|鎖店|介紹)$/);if(x&&!/便宜|優惠|^給|用|收\d/.test(x[1])){const c=x[2]==='當鋪'?'當舖':x[2];shop=[c,c==='介紹'?x[1]:t,t];break}}
     if(shop){const at=line.lastIndexOf(shop[2]);line=line.slice(0,at)+' '+line.slice(at+shop[2].length)}
     const bm=line.match(/齒號\s*[:#]?\s*[A-Za-z0-9][A-Za-z0-9-]*/);if(bm){note.push(bm[0]);line=line.replace(bm[0],' ')}
+    let fare='';const fm=line.match(/車馬費\s*:?\s*(?:收\s*)?(\d+)?\s*元?/);if(fm){fare=fm[1]||'0?';line=line.replace(fm[0],' ')}
     const dc=line.match(/便宜[^\d\s]{0,8}\s*\d+[^\s用]*/);if(dc){note.push(dc[0]);line=line.replace(dc[0],' ')}
     let mp='';const um=line.match(/(?:^|\s)(?:使用|用)\s*(.*)$/);if(um){mp=um[1];line=line.slice(0,um.index)}
     const pm=line.match(/收\s*(\d+)/)||line.match(/(?:^|\s)(\d{3,6})(?=\s|$)/);
@@ -869,7 +870,9 @@ function parseQuick(text){
     const kt=[...line.matchAll(/(智能|遙控|機械)(?:鑰匙)?\s*(複製|複制|全丟|全丢|無樣|維修)/g)].map(x=>x[1]+'鑰匙'+({複制:'複製',全丢:'全丟',無樣:'全丟'}[x[2]]||x[2])).filter(t=>JTYPES.includes(t));
     if(kt.length)j.types=[...new Set([...kt,...j.types.filter(t=>t!=='複製鑰匙'&&t!=='鑰匙全丟')])];
     if(j.types.includes('晶片無樣'))j.types=j.types.filter(t=>t!=='鑰匙全丟');
-    if(!j.types.length)j.types=['複製鑰匙'];
+    if(!j.types.length)j.types=fare&&!j.price?[]:['複製鑰匙'];
+    /* 車馬費另外加：收3000 車馬費500 → 合計 3500 */
+    if(fare){const amt=fare==='0?'?'':fare,main=j.price;j.types.push('車馬費');if(j.types.length>1){j.amt={車馬費:amt};if(j.types.length===2)j.amt[j.types[0]]=main;j.price=main===''&&amt===''?'':String(Number(main||0)+Number(amt||0))}else j.price=amt}
     for(const [c,re] of QC)if(re.test(full)){j.ctype=c;if(c==='介紹'&&/師傅/.test(full))j.ref='師傅';break}
     if(shop){j.ctype=shop[0];j.ref=shop[1]}
     const first=line.trim().split(/\s+/)[0]||'';j.model=canonCar(first);
