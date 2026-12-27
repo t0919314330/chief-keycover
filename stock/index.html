@@ -156,7 +156,7 @@ if(!pin)try{const r=JSON.parse(localStorage.getItem('mpinr')||'null');if(r&&r.p&
 function localDay(){return new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10)}
 const S={items:[],moves:[],jobs:[],rate:5,tab:'all',brand:'全部',q:'',sort:'name',jmonth:localDay().slice(0,7),jtype:'全部'};
 const JTYPES=['智能鑰匙複製','智能鑰匙全丟','智能鑰匙維修','遙控鑰匙複製','遙控鑰匙全丟','遙控鑰匙維修','機械鑰匙複製','機械鑰匙全丟','更換鑰匙外殼','更換充電電池','晶片無樣','複製鑰匙','鑰匙全丟','方向盤鎖維修','鎖頭維修','防盜電腦維修','引擎電腦維修'];
-const CTYPES=['車行','保養廠','當舖','同行','一般客','介紹'];
+const CTYPES=['車行','保養廠','當舖','鎖店','同行','黑人','一般客','介紹'];
 const PAYS=['現金','轉帳','未收款'];
 const KIND={opening:'期初',in:'進貨',out:'使用',count:'盤點',history:'歷史',delete:'刪除'};
 const STALE_DAYS=60;
@@ -820,7 +820,7 @@ $('#bJob').onclick=()=>newJob();
 /* ---------- 快速記（貼文字 → 拆成工作 → 確認後入帳） ---------- */
 const hw=s=>String(s||'').replace(/[Ａ-Ｚａ-ｚ０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/[：]/g,':').replace(/[，]/g,',').replace(/　/g,' ').replace(/×/g,'x');
 const QT=[[/複製|複制/,'複製鑰匙'],[/無樣|无样|全丟|全丢/,'鑰匙全丟'],[/開鎖|開門|开锁/,'開門'],[/鎖頭/,'鎖頭維修'],[/方向盤鎖|ELV/i,'方向盤鎖維修'],[/EIS|防盜電腦|防盜/i,'防盜電腦維修'],[/引擎電腦|ECU/i,'引擎電腦維修'],[/換(?:鑰匙)?(?:外)?殼/,'更換鑰匙外殼'],[/換(?:充電)?電池/,'更換充電電池'],[/修鑰匙|修理/,'鑰匙維修／更換'],[/晶片(?:無樣|全丟)/,'晶片無樣']];
-const QC=[['保養廠',/保養廠/],['車行',/車行/],['當舖',/當舖|當鋪/],['同行',/同行|鎖店代工/],['介紹',/介紹/],['一般客',/一般客/]];
+const QC=[['保養廠',/保養廠/],['車行',/車行/],['當舖',/當舖|當鋪/],['鎖店',/鎖店/],['同行',/同行/],['介紹',/介紹/],['黑人',/黑人/],['一般客',/一般客/]];
 const aliasGet=()=>{try{return JSON.parse(localStorage.getItem('matAlias')||'{}')}catch(e){return{}}};
 const aliasSet=(k,id)=>{if(!k)return;try{const a=aliasGet();a[k]=id;localStorage.setItem('matAlias',JSON.stringify(a))}catch(e){}};
 const mkey=s=>hw(s).toLowerCase().replace(/\s+/g,'');
@@ -854,7 +854,7 @@ function parseQuick(text){
     const said=(QC.find(([,re])=>re.test(line))||[])[0]||'';
     let shop=null;const toks=line.split(/[\s,、]+/).slice(1);
     for(const [c] of QC){if(!hasRef(c)||(said&&said!==c))continue;const n=refNames(c).find(n=>toks.includes(hw(n)));if(n){shop=[c,n,hw(n)];break}}
-    if(!shop)for(const t of toks){const x=t.match(/^(.{1,12}?)(保養廠|車行|當舖|當鋪|介紹)$/);if(x&&!/便宜|優惠|^給|用|收\d/.test(x[1])){const c=x[2]==='當鋪'?'當舖':x[2];shop=[c,c==='介紹'?x[1]:t,t];break}}
+    if(!shop)for(const t of toks){const x=t.match(/^(.{1,12}?)(保養廠|車行|當舖|當鋪|鎖店|介紹)$/);if(x&&!/便宜|優惠|^給|用|收\d/.test(x[1])){const c=x[2]==='當鋪'?'當舖':x[2];shop=[c,c==='介紹'?x[1]:t,t];break}}
     if(shop){const at=line.lastIndexOf(shop[2]);line=line.slice(0,at)+' '+line.slice(at+shop[2].length)}
     const bm=line.match(/齒號\s*[:#]?\s*[A-Za-z0-9][A-Za-z0-9-]*/);if(bm){note.push(bm[0]);line=line.replace(bm[0],' ')}
     const dc=line.match(/便宜[^\d\s]{0,8}\s*\d+[^\s用]*/);if(dc){note.push(dc[0]);line=line.replace(dc[0],' ')}
@@ -874,7 +874,7 @@ function parseQuick(text){
     if(shop){j.ctype=shop[0];j.ref=shop[1]}
     const first=line.trim().split(/\s+/)[0]||'';j.model=canonCar(first);
     const ym=line.match(/\b(19|20)\d{2}\b/);if(ym)j.year=ym[0];
-    mp=mp.replace(/保養廠|車行|同行|師傅介紹|介紹|當舖|一般客/g,' ');
+    mp=mp.replace(/保養廠|車行|鎖店|同行|師傅介紹|介紹|當舖|黑人|一般客/g,' ');
     const mats=[];
     for(const seg of mp.split(/[,、+＋]|\s(?:和|跟|加)\s/)){
       const re=/(.+?)\s*[x*]\s*(\d+)\s*[隻個顆支片張組]?(?=\s|$)/gi;let m,last=0;
