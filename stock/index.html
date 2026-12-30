@@ -6,6 +6,10 @@
 <meta name="robots" content="noindex,nofollow">
 <title>首席材料庫存</title>
 <style>
+.cw{display:grid;grid-template-columns:minmax(0,1fr) 46px;gap:6px;min-width:0}.cw.on .card{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.pk{border:1px solid var(--line);background:var(--card);color:var(--accent);border-radius:10px;font-size:1.25rem;min-height:44px;cursor:pointer}.pk[aria-pressed=true]{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+#cart{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;gap:8px;align-items:center;background:var(--card);border-top:1px solid var(--line);box-shadow:0 -4px 16px rgba(0,0,0,.12);padding:10px 14px calc(10px + env(safe-area-inset-bottom))}#cart[hidden]{display:none}
+#cart .ct{flex:1;min-width:0;font-size:.875rem}#cart .ct span{display:block;color:var(--mute);font-size:.78rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#cart .btn{min-height:44px;flex:none}
 :root{--bg:#f5f4f1;--card:#fff;--fg:#1c2226;--mute:#667078;--line:#e0ddd6;--accent:#1f5f5b;--accent-fg:#fff;
 --ok:#1f6b45;--okbg:#e3f1e8;--warn:#8a5a00;--warnbg:#fdf0d2;--bad:#a3281f;--badbg:#f9e2df;--info:#38557a;--infobg:#e4ecf6;--chip:#ebe9e4;
 --font:"PingFang TC","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif}
@@ -138,6 +142,7 @@ pre.nt{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border-r
 </main>
 </div>
 
+<div id="cart" hidden role="region" aria-label="已選的材料"></div>
 <dialog id="dlg"></dialog>
 <div id="toast" role="status"></div>
 
@@ -154,7 +159,7 @@ try{pin=sessionStorage.getItem('mpin')||''}catch(e){}
 if(!pin)try{const r=JSON.parse(localStorage.getItem('mpinr')||'null');if(r&&r.p&&r.x>Date.now())pin=r.p;else if(r)localStorage.removeItem('mpinr')}catch(e){}
 /* 用當地日期：toISOString 是格林威治時間，台灣早上 8 點前會差一天 */
 function localDay(){return new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10)}
-const S={items:[],moves:[],jobs:[],rate:5,tab:'all',brand:'全部',q:'',sort:'name',jmonth:localDay().slice(0,7),jtype:'全部'};
+const S={cart:new Set(),items:[],moves:[],jobs:[],rate:5,tab:'all',brand:'全部',q:'',sort:'name',jmonth:localDay().slice(0,7),jtype:'全部'};
 const JTYPES=['智能鑰匙複製','智能鑰匙全丟','智能鑰匙維修','遙控鑰匙複製','遙控鑰匙全丟','遙控鑰匙維修','機械鑰匙複製','機械鑰匙全丟','更換鑰匙外殼','更換充電電池','晶片無樣','複製鑰匙','鑰匙全丟','方向盤鎖維修','鎖頭維修','防盜電腦維修','引擎電腦維修','車馬費'];
 const CTYPES=['車行','保養廠','當舖','鎖店','同行','黑人','一般客','回頭客','介紹'];
 const PAYS=['現金','轉帳','未收款'];
@@ -292,8 +297,8 @@ function render(){
     .map(([k,l,n])=>`<button class="tab" role="tab" data-tab="${k}" aria-selected="${S.tab===k}">${l}<i>${n}</i></button>`).join('');
   const bc={};it.forEach(i=>{const b=i.brand||'其他';bc[b]=(bc[b]||0)+1});
   $('#brands').innerHTML=['全部',...Object.keys(bc).sort((a,b)=>bc[b]-bc[a])].map(b=>`<button class="chip" data-brand="${esc(b)}" aria-pressed="${S.brand===b}">${esc(b)}${b==='全部'?'':' '+bc[b]}</button>`).join('');
-  if(S.tab==='mov'){renderMoves();return}
-  if(S.tab==='jobs'){renderJobs();return}
+  if(S.tab==='mov'){renderMoves();drawCart();return}
+  if(S.tab==='jobs'){renderJobs();drawCart();return}
   $('#movs').hidden=true;$('#grid').hidden=false;
   const list=sorted(it.filter(matches));
   $('#count').textContent=`顯示 ${list.length} 項`;
@@ -304,10 +309,18 @@ function render(){
     else{if(isLow(i))tags.push('<span class="tag low">低庫存</span>');
       if(!i.counted)tags.push('<span class="tag unc">未實盤</span>');else if(days(i.counted)>STALE_DAYS)tags.push('<span class="tag unc">久未盤點</span>')}
     const sub=[i.part&&'料號 '+i.part,i.freq,i.chip&&'晶片 '+i.chip,i.source].filter(Boolean).join(' · ');
-    return `<button class="card" data-id="${esc(i.id)}"><span class="nm">${esc(i.name)}</span>
+    const on=S.cart.has(i.id);
+    return `<div class="cw${on?' on':''}"><button class="card" data-id="${esc(i.id)}"><span class="nm">${esc(i.name)}</span>
       <span class="q"><b>${i.stock==null?'—':esc(i.stock)}</b><span>${esc(i.unit)}${i.min?'｜警戒 '+esc(i.min):''}</span></span>
       <span class="sub">${esc(i.brand)}${sub?' · '+esc(sub):''}</span>
-      <span class="meta">${tags.join('')}<span class="cost">${i.cost!=null?'成本 '+esc(nt(i.cost)):''}</span></span></button>`}).join('');
+      <span class="meta">${tags.join('')}<span class="cost">${i.cost!=null?'成本 '+esc(nt(i.cost)):''}</span></span></button><button type="button" class="pk" data-pk="${esc(i.id)}" aria-pressed="${on}" aria-label="${on?'取消選取':'選來記帳'}：${esc(i.name)}">${on?'✓':'＋'}</button></div>`}).join('');
+  drawCart();
+}
+/* 從材料清單選好幾種 → 一起帶進新的一筆帳 */
+function drawCart(){
+  const ids=[...S.cart].filter(id=>S.items.some(i=>i.id===id));if(ids.length!==S.cart.size&&S.items.length)S.cart=new Set(ids);
+  const bar=$('#cart');bar.hidden=!ids.length;document.body.style.paddingBottom=ids.length?'110px':'';if(!ids.length)return;
+  bar.innerHTML=`<div class="ct"><b>已選 ${ids.length} 種</b><span>${ids.map(id=>esc(S.items.find(i=>i.id===id).name)).join('、')}</span></div><button type="button" class="btn" data-cc>清空</button><button type="button" class="btn pri" data-cj>記帳</button>`;
 }
 function renderMoves(){
   $('#grid').hidden=true;$('#movs').hidden=false;
@@ -342,13 +355,14 @@ function openDetail(id){
   <dt>頻率</dt><dd>${esc(i.freq)||'—'}</dd><dt>晶片</dt><dd>${esc(i.chip)||'—'}</dd><dt>來源</dt><dd>${esc(i.source)||'—'}</dd><dt>位置</dt><dd>${esc(i.loc)||'—'}</dd>
   <dt>單位成本</dt><dd>${esc(nt(i.cost))}</dd><dt>庫存價值</dt><dd>${i.stock!=null&&i.cost!=null?esc(nt(i.stock*i.cost)):'—'}</dd>
   <dt>最後盤點</dt><dd>${i.counted?esc(fmtDate(i.counted)):'尚無實際盤點紀錄'}</dd></dl>
-  <div class="acts"><button class="btn pri" data-mv="in">進貨／補價錢</button><button class="btn" data-mv="out">使用</button><button class="btn" data-mv="count">盤點</button><button class="btn" data-edit>編輯</button><button class="btn" id="idel">刪除</button></div><p class="err" id="derr" role="alert"></p>
+  <div class="acts"><button class="btn pri" data-mv="in">進貨／補價錢</button><button class="btn pri" id="ijob">用這個記帳</button><button class="btn" data-mv="out">使用</button><button class="btn" data-mv="count">盤點</button><button class="btn" data-edit>編輯</button><button class="btn" id="idel">刪除</button></div><p class="err" id="derr" role="alert"></p>
   ${batchHtml(i)}
   ${fit?`<h3 style="font-size:.9rem;margin:14px 0 4px">適配車型</h3>${fit}`:''}
   ${dropNick(i.notes)?`<h3 style="font-size:.9rem;margin:14px 0 4px">備註</h3><pre class="nt">${esc(dropNick(i.notes))}</pre>`:''}
   ${mv.length?`<h3 style="font-size:.9rem;margin:14px 0 4px">最近異動</h3>`+mv.map(m=>`<div class="fit">${esc(fmtDate(m.time))} ${esc(KIND[m.kind]||m.kind)} ${m.delta>0?'+':''}${esc(m.delta)} → 餘 ${esc(m.balance)}</div>`).join(''):''}</div>`);
   dlg.querySelectorAll('[data-mv]').forEach(b=>b.onclick=()=>openMove(i,b.dataset.mv));
   dlg.querySelector('[data-edit]').onclick=()=>openEdit(i);
+  $('#ijob').onclick=()=>{S.cart.add(i.id);render();newJob(null,[...S.cart])};
   dlg.querySelectorAll('[data-bdel]').forEach(b=>b.onclick=async()=>{
     if(!b.dataset.sure){b.dataset.sure=1;b.textContent='確定刪除？';return}
     b.disabled=true;const bs=batchesOf(i);bs.splice(Number(b.dataset.bdel),1);const d=await saveItem(i,{notes:withNick(i.notes,nickOf(i).join('、'),batchLines(bs))});
@@ -679,7 +693,7 @@ function refChips(c,cur){
 const dedDef=()=>{try{return localStorage.getItem('mded')==='1'}catch(e){return false}},dedSet=v=>{try{localStorage.setItem('mded',v?'1':'0')}catch(e){}};
 function showJobMonth(d){S.lastDate=d;S.jmonth=d.slice(0,7);S.jtype='全部';S.q='';$('#q').value=''}
 /* old 有值＝編輯：存成新的一筆並把舊的作廢（舊的扣過庫存會先加回） */
-function newJob(old){
+function newJob(old,pre){
   const st={amt:{},types:new Set(),ctype:'',pay:'現金',mats:[]},jkey='n'+Date.now().toString(36);
   const allT=[...JTYPES,...new Set(S.jobs.flatMap(j=>j.types).filter(t=>!JTYPES.includes(t)))];
   const allC=[...CTYPES,...new Set(S.jobs.map(j=>j.ctype).filter(c=>c&&!CTYPES.includes(c)))];
@@ -803,6 +817,7 @@ function newJob(old){
     let d=st.saved;
     if(!d){d=await send({mat:'jobSave',job});if(!d.ok)return fail(d,st.voided?'舊的已作廢，但新的還沒存好。請不要關掉，再按一次儲存：':'');if(old)st.saved=d}
     if(old&&!st.voided){const v=await send({mat:'jobVoid',id:old.id});if(!v.ok)return fail(v,'新的已存好，但舊的還沒作廢。請再按一次儲存：');st.voided=true}
+    if(pre)S.cart.clear();
     dlg.close();showJobMonth(job.date);toast((old?'已修改，日期 ':'已記在 ')+job.date.replace(/-/g,'/')+(deduct||!own.length&&cus.length?'':'，未扣庫存')+(d.unknownCost?`（${d.unknownCost} 項材料沒成本，利潤可能偏高）`:''));S.tab='jobs';await load(false);
   };
   const snap=()=>{const f=$('#jf');return JSON.stringify([[...st.types],st.amt,st.ctype,st.pay,$('#jded').checked,...['model','year','ref','price','date','note','disc','bite'].map(k=>f[k].value.trim()),st.mats.map(m=>[m.itemId,m.name,m.src||'',Number(m.qty),m.cost])])};
@@ -812,11 +827,15 @@ function newJob(old){
     $('#jded').checked=oldDed&&(old.mats.some(m=>m.itemId)||(dedDef()&&old.date.slice(0,7)===today.slice(0,7)));
     st.mats=old.mats.map(m=>{const i=S.items.find(x=>m.itemId?x.id===m.itemId:x.name===m.name);const x=splitC(m.name);return{itemId:i?i.id:'',name:i?m.name:x.name,src:i?'':x.src,unit:m.unit||'',stock:avail(i),cost:!m.cost&&i&&i.cost?(filled=true,i.cost):m.cost,qty:m.qty,nd:!!m.nd}});
   }
+  if(pre)pre.forEach(id=>{const i=S.items.find(x=>x.id===id);if(i)st.mats.push({itemId:i.id,name:i.name,unit:i.unit,stock:avail(i),cost:i.cost,qty:1})});
   draw();dow();
   if(old)st.snap=filled?'':snap();
   if(filled)$('#jerr').textContent='有材料原本沒成本，已帶入庫存現在的成本，按「儲存修改」就會補上';
 }
 $('#bJob').onclick=()=>newJob();
+$('#cart').onclick=e=>{if(e.target.closest('[data-cc]')){S.cart.clear();render()}else if(e.target.closest('[data-cj]'))newJob(null,[...S.cart])};
+$('#grid').addEventListener('click',e=>{const b=e.target.closest('[data-pk]');if(!b)return;e.stopImmediatePropagation();const id=b.dataset.pk,on=!S.cart.has(id);on?S.cart.add(id):S.cart.delete(id);
+  b.textContent=on?'✓':'＋';b.setAttribute('aria-pressed',on);b.setAttribute('aria-label',b.getAttribute('aria-label').replace(/^[^：]+/,on?'取消選取':'選來記帳'));b.parentNode.classList.toggle('on',on);drawCart()});
 /* ---------- 快速記（貼文字 → 拆成工作 → 確認後入帳） ---------- */
 const hw=s=>String(s||'').replace(/[Ａ-Ｚａ-ｚ０-９]/g,c=>String.fromCharCode(c.charCodeAt(0)-0xFEE0)).replace(/[：]/g,':').replace(/[，]/g,',').replace(/　/g,' ').replace(/×/g,'x');
 const QT=[[/複製|複制/,'複製鑰匙'],[/無樣|无样|全丟|全丢/,'鑰匙全丟'],[/開鎖|開門|开锁/,'開門'],[/鎖頭/,'鎖頭維修'],[/方向盤鎖|ELV/i,'方向盤鎖維修'],[/EIS|防盜電腦|防盜/i,'防盜電腦維修'],[/引擎電腦|ECU/i,'引擎電腦維修'],[/換(?:鑰匙)?(?:外)?殼/,'更換鑰匙外殼'],[/換(?:充電)?電池/,'更換充電電池'],[/修鑰匙|修理/,'鑰匙維修／更換'],[/晶片(?:無樣|全丟)/,'晶片無樣']];
